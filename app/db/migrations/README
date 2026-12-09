@@ -1,0 +1,2 @@
+Generic single-database configuration for Alembic migrations.
+Run from repository root: alembic upgrade head
