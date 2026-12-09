@@ -1,6 +1,6 @@
 """ISO-8601 datetime parsing helpers."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.exceptions.domain import BadRequestError
 
@@ -23,11 +23,11 @@ def parse_iso_datetime(value: str, *, field_name: str) -> datetime:
             code="INVALID_DATETIME",
         ) from exc
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
 
 
 def format_iso_datetime(value: datetime) -> str:
     """Format a datetime as UTC ISO-8601 with Z suffix."""
-    as_utc = value.astimezone(timezone.utc)
+    as_utc = value.astimezone(UTC)
     return as_utc.strftime("%Y-%m-%dT%H:%M:%SZ")

@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from app.core.openapi import COMMON_ERROR_RESPONSES
 from app.db.session import get_db
 from app.dependencies.auth import get_current_user
 from app.models.user import User
@@ -15,7 +16,6 @@ from app.schemas.marketing_team_member_profile import (
     ProfileUpdateRequest,
     ProfileUpdateSuccessResponse,
 )
-from app.core.openapi import COMMON_ERROR_RESPONSES
 from app.services.user_profile_service import UserProfileService
 
 router = APIRouter(prefix="/marketing-team-member", tags=["Marketing Team Member — Profile"])

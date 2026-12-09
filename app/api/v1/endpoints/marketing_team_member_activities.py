@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Path, Query, Response
 from sqlalchemy.orm import Session
 
 from app.core.activity_types import ALLOWED_ACTIVITY_TYPES_LIST
+from app.core.openapi import COMMON_ERROR_RESPONSES
 from app.db.session import get_db
 from app.dependencies.auth import require_role
 from app.models.user import User, UserRole
@@ -20,7 +21,6 @@ from app.schemas.activity import (
 )
 from app.schemas.activity_sort import ALLOWED_ACTIVITY_SORT_FIELDS
 from app.schemas.pagination import PaginationParams
-from app.core.openapi import COMMON_ERROR_RESPONSES
 from app.services.activity_service import ActivityService
 
 router = APIRouter(

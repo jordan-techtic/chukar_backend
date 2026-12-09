@@ -14,6 +14,7 @@ from app.db.base import Base
 from app.db.session import get_db
 from app.main import create_app
 from app.models.user import User, UserRole
+from tests.conftest import TEST_JWT_SECRET, bind_settings
 
 
 @pytest.fixture
@@ -48,7 +49,7 @@ def profile_client() -> TestClient:
     db.add_all([user, other])
     db.commit()
 
-    settings = Settings(jwt_secret="test-secret-key-32chars-minimum!!")
+    settings = Settings(jwt_secret=TEST_JWT_SECRET, environment="test")
     token = create_access_token(user.id, settings=settings)
     auth_header = {"Authorization": f"Bearer {token}"}
 
@@ -61,6 +62,7 @@ def profile_client() -> TestClient:
 
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
+    bind_settings(app, settings)
     with TestClient(app) as client:
         client.headers.update(auth_header)
         client.user_id = user.id

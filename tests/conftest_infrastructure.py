@@ -8,12 +8,12 @@ from fastapi.testclient import TestClient
 from moto import mock_aws
 
 from app.clients.s3_client import S3Client
-from app.core.config import Settings, get_bootstrap_settings, get_settings
+from app.core.config import Settings
 from app.db.session import get_db
 from app.dependencies.storage import get_storage_service
 from app.main import create_app
 from app.services.storage_service import StorageService
-from tests.conftest import INFRASTRUCTURE_TEST_API_KEY
+from tests.conftest import INFRASTRUCTURE_TEST_API_KEY, bind_settings, reset_settings_caches
 from tests.conftest_acceptance import JWT_TEST_SECRET, _token_for
 
 
@@ -58,10 +58,8 @@ def infra_platform_client(session_factory, seeded_users, monkeypatch: pytest.Mon
 
         app = create_app()
         app.dependency_overrides[get_db] = override_get_db
-        app.dependency_overrides[get_settings] = lambda: settings
+        bind_settings(app, settings)
         app.dependency_overrides[get_storage_service] = lambda: storage
-        get_settings.cache_clear()
-        get_bootstrap_settings.cache_clear()
 
         tokens = {key: _token_for(user, settings) for key, user in seeded_users.items()}
 
@@ -75,5 +73,4 @@ def infra_platform_client(session_factory, seeded_users, monkeypatch: pytest.Mon
             yield client
 
         app.dependency_overrides.clear()
-        get_settings.cache_clear()
-        get_bootstrap_settings.cache_clear()
+        reset_settings_caches()

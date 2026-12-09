@@ -1,5 +1,6 @@
 """Acceptance tests for platform tickets CF-284, CF-286, CF-288, CF-289."""
 
+import logging
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,7 +11,6 @@ from app.core.config import Settings
 from app.core.logging import setup_logging
 from app.main import create_app
 from app.services.secrets_service import SecretsService
-import logging
 
 
 def test_cf284_root_health_returns_200(acceptance_client: TestClient) -> None:
@@ -82,7 +82,7 @@ def test_cf286_cloudwatch_handler_path(monkeypatch: pytest.MonkeyPatch) -> None:
         cloudwatch_log_stream="test-stream",
         environment="test",
     )
-    with patch("app.core.log_handlers.watchtower.CloudWatchLogHandler") as mock_handler:
+    with patch("watchtower.CloudWatchLogHandler") as mock_handler:
         mock_handler.return_value = logging.StreamHandler()
         setup_logging(settings)
     assert mock_handler.called

@@ -5,12 +5,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from app.core.openapi import COMMON_ERROR_RESPONSES
 from app.db.session import get_db
 from app.dependencies.auth import require_role
 from app.models.user import User, UserRole
 from app.repositories.category_repository import CategoryRepository
 from app.schemas.category import CategoryCreateRequest, CategoryCreateSuccessResponse
-from app.core.openapi import COMMON_ERROR_RESPONSES
 from app.services.category_service import CategoryService
 
 router = APIRouter(

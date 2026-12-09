@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.orm import Session
 
+from app.core.openapi import COMMON_ERROR_RESPONSES
 from app.db.session import get_db
 from app.dependencies.auth import require_role
 from app.models.user import User, UserRole
@@ -17,7 +18,6 @@ from app.schemas.holiday import (
     HolidayListSuccessResponse,
 )
 from app.schemas.pagination import PaginationParams
-from app.core.openapi import COMMON_ERROR_RESPONSES
 from app.services.holiday_service import HolidayService
 
 router = APIRouter(

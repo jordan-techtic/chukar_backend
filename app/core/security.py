@@ -1,6 +1,6 @@
 """JWT utilities and password hashing."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -32,7 +32,7 @@ def create_access_token(subject: UUID | str, settings: Settings | None = None) -
         settings: Optional settings override for testing.
     """
     config = settings or get_settings()
-    expire = datetime.now(timezone.utc) + timedelta(minutes=config.access_token_expire_minutes)
+    expire = datetime.now(UTC) + timedelta(minutes=config.access_token_expire_minutes)
     payload = {"sub": str(subject), "exp": expire, "type": "access"}
     return jwt.encode(payload, config.jwt_secret, algorithm=config.jwt_algorithm)
 
@@ -40,7 +40,7 @@ def create_access_token(subject: UUID | str, settings: Settings | None = None) -
 def create_refresh_token(subject: UUID | str, settings: Settings | None = None) -> str:
     """Create a signed JWT refresh token."""
     config = settings or get_settings()
-    expire = datetime.now(timezone.utc) + timedelta(days=config.refresh_token_expire_days)
+    expire = datetime.now(UTC) + timedelta(days=config.refresh_token_expire_days)
     payload = {"sub": str(subject), "exp": expire, "type": "refresh"}
     return jwt.encode(payload, config.jwt_secret, algorithm=config.jwt_algorithm)
 

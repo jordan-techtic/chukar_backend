@@ -3,6 +3,7 @@
 import logging
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -14,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 def _detail_response(status_code: int, detail: object) -> JSONResponse:
     """Build the CF-284 standard {\"detail\": ...} error envelope."""
-    return JSONResponse(status_code=status_code, content={"detail": detail})
+    return JSONResponse(status_code=status_code, content={"detail": jsonable_encoder(detail)})
 
 
 def register_exception_handlers(app: FastAPI) -> None:

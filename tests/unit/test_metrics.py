@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.core.logging as logging_module
-from app.core.config import get_settings
+from app.core.config import get_bootstrap_settings, get_settings
 from app.main import create_app
 
 
@@ -12,6 +12,7 @@ from app.main import create_app
 def reset_settings_cache():
     """Clear settings cache between tests."""
     yield
+    get_bootstrap_settings.cache_clear()
     get_settings.cache_clear()
     logging_module._CONFIGURED = False
 

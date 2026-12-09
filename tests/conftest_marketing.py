@@ -8,12 +8,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.core.config import Settings, get_settings
+from app.core.config import Settings
 from app.core.security import create_access_token, hash_password
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import create_app
 from app.models.user import User, UserRole
+from tests.conftest import TEST_JWT_SECRET, bind_settings, reset_settings_caches
 
 
 @pytest.fixture
@@ -48,9 +49,9 @@ def marketing_member_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     db.add_all([member, outsider])
     db.commit()
 
-    settings = Settings(jwt_secret="test-secret-key-32chars-minimum!!")
+    settings = Settings(jwt_secret=TEST_JWT_SECRET, environment="test")
     monkeypatch.setenv("JWT_SECRET", settings.jwt_secret)
-    get_settings.cache_clear()
+    reset_settings_caches()
 
     member_token = create_access_token(member.id, settings=settings)
     outsider_token = create_access_token(outsider.id, settings=settings)
@@ -64,9 +65,10 @@ def marketing_member_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
+    bind_settings(app, settings)
     with TestClient(app) as client:
         client.member_headers = {"Authorization": f"Bearer {member_token}"}
         client.outsider_headers = {"Authorization": f"Bearer {outsider_token}"}
         yield client
-    get_settings.cache_clear()
+    reset_settings_caches()
     app.dependency_overrides.clear()

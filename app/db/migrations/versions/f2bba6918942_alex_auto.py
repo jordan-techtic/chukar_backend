@@ -5,17 +5,14 @@ Revises: 20251209_0006
 Create Date: 2026-12-09 17:14:34.155001
 """
 
-from typing import Sequence, Union
+from collections.abc import Sequence
 
 from alembic import op
-import sqlalchemy as sa
-
-
 
 revision: str = 'f2bba6918942'
-down_revision: Union[str, None] = '20251209_0006'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = '20251209_0006'
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:

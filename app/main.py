@@ -2,17 +2,17 @@
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_v1_router
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.logging import setup_logging
+from app.core.openapi import PUBLIC_ERROR_RESPONSES, configure_openapi_documentation
 from app.exceptions.handlers import register_exception_handlers
 from app.middleware.metrics import setup_prometheus_metrics
 from app.middleware.rate_limit import RateLimitMiddleware
 from app.middleware.request_logging import RequestLoggingMiddleware
-from app.core.openapi import PUBLIC_ERROR_RESPONSES, configure_openapi_documentation
 from app.schemas.health import LivenessHealthData, LivenessHealthSuccessResponse
 
 
@@ -62,9 +62,8 @@ def create_app() -> FastAPI:
             **PUBLIC_ERROR_RESPONSES,
         },
     )
-    def health_check() -> LivenessHealthSuccessResponse:
+    def health_check(live_settings: Settings = Depends(get_settings)) -> LivenessHealthSuccessResponse:
         """Liveness probe."""
-        live_settings = get_settings()
         return LivenessHealthSuccessResponse(
             message="Service is healthy.",
             data=LivenessHealthData(

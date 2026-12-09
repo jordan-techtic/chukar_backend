@@ -1,9 +1,7 @@
 """Acceptance tests for marketing module tickets CF-316, CF-320, CF-324, CF-315, CF-308, CF-311."""
 
 import uuid
-from io import BytesIO
 
-import pytest
 from fastapi.testclient import TestClient
 
 POPUP_ACTIVITY = {

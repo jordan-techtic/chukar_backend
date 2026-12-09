@@ -5,12 +5,12 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
-from app.services.secrets_service import SecretsService
+from app.core.config import Settings, get_settings
+from app.core.openapi import PUBLIC_ERROR_RESPONSES
 from app.db.session import get_db
 from app.exceptions.domain import AppError
-from app.core.openapi import PUBLIC_ERROR_RESPONSES
 from app.schemas.health import HealthResponseData, HealthSuccessResponse
+from app.services.secrets_service import SecretsService
 
 router = APIRouter(tags=["Health"])
 
@@ -32,9 +32,11 @@ router = APIRouter(tags=["Health"])
         500: PUBLIC_ERROR_RESPONSES[500],
     },
 )
-def api_health_check(db: Session = Depends(get_db)) -> HealthSuccessResponse:
+def api_health_check(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> HealthSuccessResponse:
     """Versioned health probe with database connectivity verification."""
-    settings = get_settings()
     try:
         db.execute(text("SELECT 1"))
         database_status = "connected"

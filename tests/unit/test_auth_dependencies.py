@@ -1,6 +1,5 @@
 """Unit tests for auth dependency helpers."""
 
-import uuid
 
 import pytest
 from fastapi.security import HTTPAuthorizationCredentials
@@ -13,6 +12,7 @@ from app.db.base import Base
 from app.dependencies.auth import get_current_user_optional
 from app.exceptions.domain import UnauthorizedError
 from app.models.user import User, UserRole
+from tests.conftest import TEST_JWT_SECRET
 
 
 @pytest.fixture
@@ -35,7 +35,7 @@ def test_get_current_user_optional_returns_user(db_session: Session) -> None:
     )
     db_session.add(user)
     db_session.commit()
-    settings = Settings(jwt_secret="test-secret-key-32chars-minimum!!")
+    settings = Settings(jwt_secret=TEST_JWT_SECRET)
     token = create_access_token(user.id, settings=settings)
     credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
     resolved = get_current_user_optional(credentials, db_session)

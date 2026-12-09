@@ -4,21 +4,22 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 from jose import jwt
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.core.config import Settings, get_settings
+from app.core.config import Settings
 from app.core.security import create_access_token, hash_password
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import create_app
 from app.models.user import User, UserRole
+from tests.conftest import bind_settings, reset_settings_caches
 
 TEST_PASSWORD = "TestAdmin123!"
 JWT_TEST_SECRET = "test-secret-key-32chars-minimum!!"
@@ -133,7 +134,7 @@ def _token_for(user: User, settings: Settings) -> str:
 
 
 def _expired_token(user: User, settings: Settings) -> str:
-    expired = datetime.now(timezone.utc) - timedelta(minutes=5)
+    expired = datetime.now(UTC) - timedelta(minutes=5)
     payload = {"sub": str(user.id), "exp": expired}
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
 
@@ -143,7 +144,7 @@ def acceptance_client(session_factory, seeded_users, monkeypatch: pytest.MonkeyP
     """FastAPI client with dependency overrides and auth header helpers."""
     settings = Settings(jwt_secret=JWT_TEST_SECRET, environment="test")
     monkeypatch.setenv("JWT_SECRET", JWT_TEST_SECRET)
-    get_settings.cache_clear()
+    reset_settings_caches()
 
     def override_get_db():
         db = session_factory()
@@ -154,6 +155,7 @@ def acceptance_client(session_factory, seeded_users, monkeypatch: pytest.MonkeyP
 
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
+    bind_settings(app, settings)
 
     tokens = {key: _token_for(user, settings) for key, user in seeded_users.items()}
 
@@ -170,5 +172,5 @@ def acceptance_client(session_factory, seeded_users, monkeypatch: pytest.MonkeyP
         client.new_user = NEW_USER_REGISTRATION
         yield client
 
-    get_settings.cache_clear()
+    reset_settings_caches()
     app.dependency_overrides.clear()

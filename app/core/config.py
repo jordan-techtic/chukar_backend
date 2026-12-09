@@ -1,8 +1,8 @@
 """Application configuration loaded from environment variables."""
 
-from functools import lru_cache
 import json
 import logging
+from functools import lru_cache
 from typing import Any, Literal
 
 from pydantic import Field, field_validator

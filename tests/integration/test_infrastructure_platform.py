@@ -19,7 +19,6 @@ from app.core.logging import setup_logging
 from app.main import create_app
 from app.services.secrets_service import SecretsService
 
-
 # --- CF-287: AWS S3 object storage ---
 
 
@@ -180,7 +179,7 @@ def test_cf286_cloudwatch_aggregation_handler_mocked(monkeypatch: pytest.MonkeyP
         cloudwatch_log_stream="test-stream",
         environment="test",
     )
-    with patch("app.core.log_handlers.watchtower.CloudWatchLogHandler") as mock_cw:
+    with patch("watchtower.CloudWatchLogHandler") as mock_cw:
         mock_cw.return_value = logging.StreamHandler()
         setup_logging(settings)
     assert mock_cw.called

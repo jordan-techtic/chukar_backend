@@ -82,7 +82,7 @@ class CalendarEventService:
         start = parse_iso_datetime(payload.start_date, field_name="start_date")
         end = parse_iso_datetime(payload.end_date, field_name="end_date")
         self._validate_range(start, end)
-        if self._repository.exists_title_start(payload.title, start):
+        if self._repository.exists_title_start(payload.title, start, exclude_id=None):
             raise ConflictError(
                 message="An event with this title and start date already exists.",
                 code="EVENT_ALREADY_EXISTS",

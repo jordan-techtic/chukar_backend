@@ -9,7 +9,6 @@ from sqlalchemy.orm import sessionmaker
 
 from app.db.base import Base
 from app.exceptions.domain import ConflictError, NotFoundError
-from app.models.holiday import Holiday
 from app.repositories.holiday_repository import HolidayRepository
 from app.schemas.holiday import HolidayCreateRequest
 from app.schemas.pagination import PaginationParams

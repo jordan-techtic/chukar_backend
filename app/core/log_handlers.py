@@ -3,6 +3,7 @@
 import logging
 import socket
 import sys
+from datetime import UTC
 from typing import Literal
 
 from app.core.config import Settings
@@ -46,11 +47,10 @@ class JsonLogFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
         """Serialize a log record to JSON."""
         import json
-
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         payload: dict[str, object] = {
-            "timestamp": datetime.fromtimestamp(record.created, tz=timezone.utc).isoformat(),
+            "timestamp": datetime.fromtimestamp(record.created, tz=UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "message": record.getMessage(),
