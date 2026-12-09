@@ -1,6 +1,10 @@
 """Pytest fixtures."""
 
-pytest_plugins = ["tests.conftest_marketing", "tests.conftest_acceptance"]
+pytest_plugins = [
+    "tests.conftest_marketing",
+    "tests.conftest_acceptance",
+    "tests.conftest_infrastructure",
+]
 
 import boto3
 import pytest
