@@ -1,0 +1,162 @@
+"""Marketing Team Member unified calendar and notes routes."""
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.orm import Session
+
+from app.db.session import get_db
+from app.dependencies.auth import require_role
+from app.models.user import User, UserRole
+from app.repositories.calendar_note_repository import CalendarNoteRepository
+from app.repositories.marketing_calendar_repository import MarketingCalendarRepository
+from app.schemas.calendar_note import (
+    CalendarNoteCreateRequest,
+    CalendarNoteCreateSuccessResponse,
+    CalendarNoteData,
+    CalendarNoteUpdateRequest,
+    CalendarNoteUpdateSuccessResponse,
+)
+from app.schemas.common import ApiErrorResponse
+from app.schemas.marketing_calendar import (
+    CalendarListData,
+    CalendarListQuery,
+    CalendarListSuccessResponse,
+)
+from app.services.calendar_note_service import CalendarNoteService
+from app.services.marketing_calendar_service import MarketingCalendarService
+
+router = APIRouter(
+    prefix="/marketing-team-member",
+    tags=["Marketing Team Member Calendar"],
+)
+
+MarketingMemberUser = Annotated[User, Depends(require_role(UserRole.MARKETING_TEAM_MEMBER))]
+
+_ERROR_RESPONSES: dict[int, dict] = {
+    400: {"model": ApiErrorResponse, "description": "Invalid business input."},
+    401: {"model": ApiErrorResponse, "description": "Missing or invalid credentials."},
+    403: {"model": ApiErrorResponse, "description": "Forbidden for non marketing-team-member."},
+    404: {"model": ApiErrorResponse, "description": "Note not found."},
+    409: {"model": ApiErrorResponse, "description": "Duplicate note title."},
+    422: {"model": ApiErrorResponse, "description": "Request validation failed."},
+    500: {"model": ApiErrorResponse, "description": "Unexpected server error."},
+}
+
+
+def get_note_service(db: Annotated[Session, Depends(get_db)]) -> CalendarNoteService:
+    """Provide a calendar note service."""
+    return CalendarNoteService(CalendarNoteRepository(db))
+
+
+def get_calendar_service(db: Annotated[Session, Depends(get_db)]) -> MarketingCalendarService:
+    """Provide unified calendar feed service."""
+    return MarketingCalendarService(MarketingCalendarRepository(db))
+
+
+def get_calendar_list_query(
+    search: str | None = Query(default=None, description="Search calendar titles and text."),
+    start_date: str | None = Query(
+        default=None,
+        description="Filter range start (ISO 8601 datetime).",
+    ),
+    end_date: str | None = Query(
+        default=None,
+        description="Filter range end (ISO 8601 datetime).",
+    ),
+    page: int = Query(1, ge=1, description="Page number (1-based)."),
+    limit: int = Query(20, ge=1, le=100, description="Page size (max 100)."),
+) -> CalendarListQuery:
+    """Parse calendar list query parameters."""
+    return CalendarListQuery(
+        search=search,
+        start_date=start_date,
+        end_date=end_date,
+        page=page,
+        limit=limit,
+    )
+
+
+@router.get(
+    "/calendar",
+    response_model=CalendarListSuccessResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List unified calendar feed",
+    description=(
+        "Returns a paginated feed of active calendar events and notes. "
+        "Supports `search`, `start_date`, `end_date`, `page`, and `limit`."
+    ),
+    responses=_ERROR_RESPONSES,
+)
+def list_calendar(
+    _user: MarketingMemberUser,
+    service: Annotated[MarketingCalendarService, Depends(get_calendar_service)],
+    query: Annotated[CalendarListQuery, Depends(get_calendar_list_query)],
+) -> CalendarListSuccessResponse:
+    """List calendar events and notes for the marketing UI."""
+    rows, total = service.list_calendar(query)
+    data = CalendarListData.from_page(rows, total=total, page=query.page, limit=query.limit)
+    return CalendarListSuccessResponse(
+        message="Calendar retrieved successfully.",
+        data=data,
+    )
+
+
+@router.post(
+    "/calendar/notes",
+    response_model=CalendarNoteCreateSuccessResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a calendar note",
+    description="Creates a new calendar note. Duplicate titles return 409.",
+    responses=_ERROR_RESPONSES,
+)
+def create_calendar_note(
+    body: CalendarNoteCreateRequest,
+    user: MarketingMemberUser,
+    service: Annotated[CalendarNoteService, Depends(get_note_service)],
+) -> CalendarNoteCreateSuccessResponse:
+    """Create a calendar note."""
+    note = service.create_note(body, created_by_id=user.id)
+    return CalendarNoteCreateSuccessResponse(
+        message="Note created successfully.",
+        data=CalendarNoteData.from_note(note),
+    )
+
+
+@router.put(
+    "/calendar/notes/{note_id}",
+    response_model=CalendarNoteUpdateSuccessResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Update a calendar note",
+    description="Updates an existing note by id.",
+    responses=_ERROR_RESPONSES,
+)
+def update_calendar_note(
+    note_id: uuid.UUID,
+    body: CalendarNoteUpdateRequest,
+    _user: MarketingMemberUser,
+    service: Annotated[CalendarNoteService, Depends(get_note_service)],
+) -> CalendarNoteUpdateSuccessResponse:
+    """Update a calendar note."""
+    note = service.update_note(note_id, body)
+    return CalendarNoteUpdateSuccessResponse(
+        message="Note updated successfully.",
+        data=CalendarNoteData.from_note(note),
+    )
+
+
+@router.delete(
+    "/calendar/notes/{note_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a calendar note",
+    description="Soft-deletes a note by id.",
+    responses=_ERROR_RESPONSES,
+)
+def delete_calendar_note(
+    note_id: uuid.UUID,
+    _user: MarketingMemberUser,
+    service: Annotated[CalendarNoteService, Depends(get_note_service)],
+) -> None:
+    """Delete a calendar note."""
+    service.delete_note(note_id)

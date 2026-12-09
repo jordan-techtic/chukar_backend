@@ -1,0 +1,124 @@
+"""Activity persistence queries."""
+
+import uuid
+from datetime import date
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from app.models.activity import Activity
+
+
+class ActivityRepository:
+    """Data access for marketing activities."""
+
+    def __init__(self, db: Session) -> None:
+        self._db = db
+
+    def find_conflict(
+        self,
+        *,
+        activity_name: str,
+        event_title: str,
+        end_date: date,
+    ) -> Activity | None:
+        """Return an existing active activity that conflicts on title/name and end date."""
+        stmt = select(Activity).where(
+            Activity.is_active.is_(True),
+            Activity.end_date == end_date,
+            or_(
+                Activity.event_title == event_title,
+                Activity.activity_name == activity_name,
+            ),
+        )
+        return self._db.scalars(stmt).first()
+
+    def get_by_name(
+        self,
+        activity_name: str,
+        *,
+        exclude_id: uuid.UUID | None = None,
+    ) -> Activity | None:
+        """Load an active activity by unique display name."""
+        stmt = select(Activity).where(
+            Activity.activity_name == activity_name,
+            Activity.is_active.is_(True),
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(Activity.id != exclude_id)
+        return self._db.scalars(stmt).first()
+
+    def create(self, activity: Activity) -> Activity:
+        """Persist a new activity."""
+        self._db.add(activity)
+        self._db.commit()
+        self._db.refresh(activity)
+        return activity
+
+    def save(self, activity: Activity) -> Activity:
+        """Commit changes to an existing activity."""
+        self._db.add(activity)
+        self._db.commit()
+        self._db.refresh(activity)
+        return activity
+
+    def get_by_id(self, activity_id: uuid.UUID) -> Activity | None:
+        """Load one activity by id."""
+        stmt = select(Activity).where(Activity.id == activity_id, Activity.is_active.is_(True))
+        return self._db.scalars(stmt).first()
+
+    def soft_delete(self, activity: Activity) -> None:
+        """Mark an activity inactive."""
+        activity.is_active = False
+        self._db.add(activity)
+        self._db.commit()
+
+    def list_active(
+        self,
+        *,
+        search: str | None,
+        offset: int,
+        limit: int,
+        sort_field: str,
+        sort_desc: bool,
+    ) -> tuple[list[Activity], int]:
+        """Return paginated active activities with optional search."""
+        filters = [Activity.is_active.is_(True)]
+        if search:
+            term = f"%{search.strip()}%"
+            filters.append(
+                or_(
+                    Activity.activity_name.ilike(term),
+                    Activity.event_title.ilike(term),
+                    Activity.date_range.ilike(term),
+                    Activity.description.ilike(term),
+                )
+            )
+
+        count_stmt = select(func.count()).select_from(Activity).where(*filters)
+        total = int(self._db.scalar(count_stmt) or 0)
+
+        order_column = self._sort_column(sort_field)
+        ordering = order_column.desc() if sort_desc else order_column.asc()
+        tie_breaker = Activity.id.asc()
+
+        stmt = (
+            select(Activity)
+            .where(*filters)
+            .order_by(ordering, tie_breaker)
+            .offset(offset)
+            .limit(limit)
+        )
+        rows = list(self._db.scalars(stmt).all())
+        return rows, total
+
+    @staticmethod
+    def _sort_column(sort_field: str):
+        """Map allow-listed sort keys to ORM columns."""
+        mapping = {
+            "name": Activity.activity_name,
+            "date_range": Activity.date_range,
+            "end_date": Activity.end_date,
+            "created_at": Activity.created_at,
+        }
+        return mapping[sort_field]

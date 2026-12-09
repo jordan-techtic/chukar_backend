@@ -1,0 +1,1 @@
+"""Chukar backend application package."""
