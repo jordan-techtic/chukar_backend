@@ -5,6 +5,28 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.schemas.common import ApiSuccessResponse
 
 
+class LivenessHealthData(BaseModel):
+    """Root liveness probe payload (no database check)."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "status": "ok",
+                "storage_configured": True,
+                "monitoring_enabled": False,
+            }
+        }
+    )
+
+    status: str = Field(..., description="Overall service status.", examples=["ok"])
+    storage_configured: bool = Field(..., description="Whether S3 object storage is configured.")
+    monitoring_enabled: bool = Field(..., description="Whether Prometheus /metrics is enabled.")
+
+
+class LivenessHealthSuccessResponse(ApiSuccessResponse[LivenessHealthData]):
+    """Success envelope for root /health."""
+
+
 class HealthResponseData(BaseModel):
     """Health probe payload."""
 

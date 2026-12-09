@@ -15,6 +15,7 @@ from app.schemas.marketing_team_member_profile import (
     ProfileUpdateRequest,
     ProfileUpdateSuccessResponse,
 )
+from app.core.openapi import COMMON_ERROR_RESPONSES
 from app.services.user_profile_service import UserProfileService
 
 router = APIRouter(prefix="/marketing-team-member", tags=["Marketing Team Member — Profile"])
@@ -28,17 +29,19 @@ def get_profile_service(db: Annotated[Session, Depends(get_db)]) -> UserProfileS
 @router.put(
     "/profile",
     response_model=ProfileUpdateSuccessResponse,
+    operation_id="updateMarketingTeamMemberProfile",
     summary="Update marketing team member profile",
     description=(
-        "Updates the authenticated user's profile (first name, last name, email, phone, bio). "
-        "Figma fields `unrecognized_field` and `unrecognized_fields` are accepted and ignored."
+        "Updates the authenticated user's profile (`first_name`, `last_name`, `email`, "
+        "optional `phone_number`, optional `bio`). Figma fields `unrecognized_field` and "
+        "`unrecognized_fields` are accepted and ignored. Requires Bearer JWT."
     ),
     responses={
         200: {"description": "Profile updated successfully."},
-        401: {"description": "Missing or invalid bearer token."},
-        409: {"description": "Email already used by another account."},
-        422: {"description": "Validation failed for required fields or formats."},
-        500: {"description": "Unexpected server error."},
+        401: COMMON_ERROR_RESPONSES[401],
+        409: COMMON_ERROR_RESPONSES[409],
+        422: COMMON_ERROR_RESPONSES[422],
+        500: COMMON_ERROR_RESPONSES[500],
     },
 )
 def update_profile(
@@ -57,17 +60,19 @@ def update_profile(
 @router.patch(
     "/profile/password",
     response_model=ProfileMessageSuccessResponse,
+    operation_id="changeMarketingTeamMemberPassword",
     summary="Change marketing team member password",
     description=(
-        "Changes the authenticated user's password. New password must be at least 8 characters "
-        "and include uppercase, lowercase, number, and special character."
+        "Changes the authenticated user's password (`current_password`, `new_password`, "
+        "`confirm_password`). New password must be at least 8 characters and include "
+        "uppercase, lowercase, digit, and special character."
     ),
     responses={
         200: {"description": "Password changed successfully."},
-        400: {"description": "New and confirm passwords do not match."},
-        401: {"description": "Invalid credentials or incorrect current password."},
-        422: {"description": "Password failed strength validation."},
-        500: {"description": "Unexpected server error."},
+        400: COMMON_ERROR_RESPONSES[400],
+        401: COMMON_ERROR_RESPONSES[401],
+        422: COMMON_ERROR_RESPONSES[422],
+        500: COMMON_ERROR_RESPONSES[500],
     },
 )
 def change_password(

@@ -12,7 +12,8 @@ from app.exceptions.handlers import register_exception_handlers
 from app.middleware.metrics import setup_prometheus_metrics
 from app.middleware.rate_limit import RateLimitMiddleware
 from app.middleware.request_logging import RequestLoggingMiddleware
-from app.schemas.common import ApiSuccessResponse
+from app.core.openapi import PUBLIC_ERROR_RESPONSES, configure_openapi_documentation
+from app.schemas.health import LivenessHealthData, LivenessHealthSuccessResponse
 
 
 @asynccontextmanager
@@ -33,6 +34,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     register_exception_handlers(app)
+    configure_openapi_documentation(app)
     app.add_middleware(RateLimitMiddleware, settings=settings)
     app.add_middleware(RequestLoggingMiddleware)
     app.add_middleware(
@@ -47,21 +49,29 @@ def create_app() -> FastAPI:
 
     @app.get(
         "/health",
-        response_model=ApiSuccessResponse[dict],
+        response_model=LivenessHealthSuccessResponse,
         tags=["Health"],
-        summary="Service health check",
-        description="Returns service status and whether S3 object storage is configured.",
+        operation_id="rootHealthCheck",
+        summary="Service liveness check",
+        description=(
+            "Public liveness probe without a database round-trip. Reports whether S3 object "
+            "storage and Prometheus monitoring are configured via environment settings."
+        ),
+        responses={
+            200: {"description": "Service process is up."},
+            **PUBLIC_ERROR_RESPONSES,
+        },
     )
-    def health_check() -> ApiSuccessResponse[dict]:
+    def health_check() -> LivenessHealthSuccessResponse:
         """Liveness probe."""
         live_settings = get_settings()
-        return ApiSuccessResponse(
+        return LivenessHealthSuccessResponse(
             message="Service is healthy.",
-            data={
-                "status": "ok",
-                "storage_configured": live_settings.s3_configured,
-                "monitoring_enabled": live_settings.monitoring_enabled,
-            },
+            data=LivenessHealthData(
+                status="ok",
+                storage_configured=live_settings.s3_configured,
+                monitoring_enabled=live_settings.monitoring_enabled,
+            ),
         )
 
     return app

@@ -10,6 +10,7 @@ from app.dependencies.auth import require_role
 from app.models.user import User, UserRole
 from app.repositories.category_repository import CategoryRepository
 from app.schemas.category import CategoryCreateRequest, CategoryCreateSuccessResponse
+from app.core.openapi import COMMON_ERROR_RESPONSES
 from app.services.category_service import CategoryService
 
 router = APIRouter(
@@ -34,14 +35,15 @@ def get_category_service(db: Annotated[Session, Depends(get_db)]) -> CategorySer
         "Creates a new category for marketing calendar activities. "
         "Requires an authenticated marketing team member."
     ),
+    operation_id="createMarketingCategory",
     responses={
         201: {"description": "Category created successfully."},
-        400: {"description": "Invalid business rule (e.g. empty name after trim)."},
-        401: {"description": "Missing or invalid bearer token."},
-        403: {"description": "Authenticated user lacks marketing-team-member role."},
-        409: {"description": "Duplicate category name."},
-        422: {"description": "Request validation failed (missing or invalid fields)."},
-        500: {"description": "Unexpected server error."},
+        400: COMMON_ERROR_RESPONSES[400],
+        401: COMMON_ERROR_RESPONSES[401],
+        403: COMMON_ERROR_RESPONSES[403],
+        409: COMMON_ERROR_RESPONSES[409],
+        422: COMMON_ERROR_RESPONSES[422],
+        500: COMMON_ERROR_RESPONSES[500],
     },
 )
 def create_category(

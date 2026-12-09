@@ -20,6 +20,7 @@ from app.schemas.calendar_note import (
 )
 from app.schemas.pagination import PaginationParams
 from app.services.calendar_event_service import CalendarEventService
+from app.core.openapi import COMMON_ERROR_RESPONSES
 from app.services.calendar_note_service import CalendarNoteService
 
 router = APIRouter(
@@ -43,16 +44,18 @@ def get_note_service(db: Annotated[Session, Depends(get_db)]) -> CalendarNoteSer
 @router.get(
     "/calendar",
     response_model=EventListSuccessResponse,
+    operation_id="getMarketingCalendar",
     summary="Retrieve calendar events with filters",
     description=(
-        "Returns paginated active calendar events with optional search and date-range filters."
+        "Returns paginated active calendar events for the week-calendar screen with optional "
+        "`search`, `start_date`, and `end_date` filters (ISO 8601)."
     ),
     responses={
         200: {"description": "Calendar events returned."},
-        401: {"description": "Unauthenticated."},
-        403: {"description": "Forbidden."},
-        422: {"description": "Invalid query parameters."},
-        500: {"description": "Server error."},
+        401: COMMON_ERROR_RESPONSES[401],
+        403: COMMON_ERROR_RESPONSES[403],
+        422: COMMON_ERROR_RESPONSES[422],
+        500: COMMON_ERROR_RESPONSES[500],
     },
 )
 def get_calendar(
@@ -79,14 +82,16 @@ def get_calendar(
     "/calendar/notes",
     response_model=NoteCreateSuccessResponse,
     status_code=201,
+    operation_id="createCalendarNote",
     summary="Create a calendar note",
+    description="Creates a calendar note linked to the marketing calendar (title and body).",
     responses={
         201: {"description": "Note created."},
-        401: {"description": "Unauthenticated."},
-        403: {"description": "Forbidden."},
-        409: {"description": "Duplicate note title."},
-        422: {"description": "Validation error."},
-        500: {"description": "Server error."},
+        401: COMMON_ERROR_RESPONSES[401],
+        403: COMMON_ERROR_RESPONSES[403],
+        409: COMMON_ERROR_RESPONSES[409],
+        422: COMMON_ERROR_RESPONSES[422],
+        500: COMMON_ERROR_RESPONSES[500],
     },
 )
 def create_note(
@@ -102,15 +107,17 @@ def create_note(
 @router.put(
     "/calendar/notes/{note_id}",
     response_model=NoteUpdateSuccessResponse,
+    operation_id="updateCalendarNote",
     summary="Update a calendar note",
+    description="Updates a calendar note by id; returns 404 when the note is missing.",
     responses={
         200: {"description": "Note updated."},
-        401: {"description": "Unauthenticated."},
-        403: {"description": "Forbidden."},
-        404: {"description": "Note not found."},
-        409: {"description": "Duplicate title."},
-        422: {"description": "Validation error."},
-        500: {"description": "Server error."},
+        401: COMMON_ERROR_RESPONSES[401],
+        403: COMMON_ERROR_RESPONSES[403],
+        404: COMMON_ERROR_RESPONSES[404],
+        409: COMMON_ERROR_RESPONSES[409],
+        422: COMMON_ERROR_RESPONSES[422],
+        500: COMMON_ERROR_RESPONSES[500],
     },
 )
 def update_note(
@@ -127,13 +134,15 @@ def update_note(
 @router.delete(
     "/calendar/notes/{note_id}",
     status_code=204,
+    operation_id="deleteCalendarNote",
     summary="Delete a calendar note",
+    description="Soft-deletes a calendar note by id (204, empty body).",
     responses={
         204: {"description": "Note deleted."},
-        401: {"description": "Unauthenticated."},
-        403: {"description": "Forbidden."},
-        404: {"description": "Note not found."},
-        500: {"description": "Server error."},
+        401: COMMON_ERROR_RESPONSES[401],
+        403: COMMON_ERROR_RESPONSES[403],
+        404: COMMON_ERROR_RESPONSES[404],
+        500: COMMON_ERROR_RESPONSES[500],
     },
 )
 def delete_note(

@@ -9,6 +9,7 @@ from app.core.config import get_settings
 from app.services.secrets_service import SecretsService
 from app.db.session import get_db
 from app.exceptions.domain import AppError
+from app.core.openapi import PUBLIC_ERROR_RESPONSES
 from app.schemas.health import HealthResponseData, HealthSuccessResponse
 
 router = APIRouter(tags=["Health"])
@@ -17,15 +18,18 @@ router = APIRouter(tags=["Health"])
 @router.get(
     "/health",
     response_model=HealthSuccessResponse,
+    operation_id="apiV1HealthCheck",
     summary="API health and database connectivity",
     description=(
-        "Returns service status and verifies PostgreSQL connectivity with `SELECT 1`. "
-        "Responds with 503 when the database is unreachable."
+        "Public readiness probe for the v1 API. Executes `SELECT 1` against PostgreSQL and "
+        "returns infrastructure flags: S3 configuration, Prometheus monitoring, secrets manager "
+        "type, and whether the configured secrets provider is reachable. Responds with 503 when "
+        "the database is unreachable (code `DATABASE_UNAVAILABLE`)."
     ),
     responses={
         200: {"description": "Service and database are healthy."},
-        503: {"description": "Database connectivity check failed."},
-        500: {"description": "Unexpected server error."},
+        503: PUBLIC_ERROR_RESPONSES[503],
+        500: PUBLIC_ERROR_RESPONSES[500],
     },
 )
 def api_health_check(db: Session = Depends(get_db)) -> HealthSuccessResponse:

@@ -17,6 +17,7 @@ from app.schemas.holiday import (
     HolidayListSuccessResponse,
 )
 from app.schemas.pagination import PaginationParams
+from app.core.openapi import COMMON_ERROR_RESPONSES
 from app.services.holiday_service import HolidayService
 
 router = APIRouter(
@@ -41,14 +42,15 @@ def get_holiday_service(db: Annotated[Session, Depends(get_db)]) -> HolidayServi
         "Creates a company-wide holiday. Figma fields `unrecognized_field` and "
         "`unrecognized_fields` are accepted and ignored."
     ),
+    operation_id="createCompanyHoliday",
     responses={
         201: {"description": "Holiday created."},
-        400: {"description": "Invalid date range."},
-        401: {"description": "Unauthenticated."},
-        403: {"description": "Forbidden for non marketing-team-member roles."},
-        409: {"description": "Duplicate holiday name."},
-        422: {"description": "Validation failed."},
-        500: {"description": "Server error."},
+        400: COMMON_ERROR_RESPONSES[400],
+        401: COMMON_ERROR_RESPONSES[401],
+        403: COMMON_ERROR_RESPONSES[403],
+        409: COMMON_ERROR_RESPONSES[409],
+        422: COMMON_ERROR_RESPONSES[422],
+        500: COMMON_ERROR_RESPONSES[500],
     },
 )
 def create_holiday(
@@ -66,12 +68,13 @@ def create_holiday(
     response_model=HolidayListSuccessResponse,
     summary="List company holidays",
     description="Returns paginated holidays with optional `search` on holiday name.",
+    operation_id="listCompanyHolidays",
     responses={
         200: {"description": "Holiday list returned (may be empty)."},
-        401: {"description": "Unauthenticated."},
-        403: {"description": "Forbidden."},
-        422: {"description": "Invalid pagination parameters."},
-        500: {"description": "Server error."},
+        401: COMMON_ERROR_RESPONSES[401],
+        403: COMMON_ERROR_RESPONSES[403],
+        422: COMMON_ERROR_RESPONSES[422],
+        500: COMMON_ERROR_RESPONSES[500],
     },
 )
 def list_holidays(
@@ -92,13 +95,14 @@ def list_holidays(
     response_model=HolidayDetailSuccessResponse,
     summary="Get holiday by id",
     description="Retrieves a single holiday. Returns 404 when the id does not exist.",
+    operation_id="getCompanyHolidayById",
     responses={
         200: {"description": "Holiday found."},
-        401: {"description": "Unauthenticated."},
-        403: {"description": "Forbidden."},
-        404: {"description": "Holiday not found."},
-        422: {"description": "Invalid UUID."},
-        500: {"description": "Server error."},
+        401: COMMON_ERROR_RESPONSES[401],
+        403: COMMON_ERROR_RESPONSES[403],
+        404: COMMON_ERROR_RESPONSES[404],
+        422: COMMON_ERROR_RESPONSES[422],
+        500: COMMON_ERROR_RESPONSES[500],
     },
 )
 def get_holiday(

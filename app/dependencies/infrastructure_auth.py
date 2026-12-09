@@ -3,15 +3,22 @@
 import secrets
 from typing import Annotated
 
-from fastapi import Depends, Header
+from fastapi import Depends, Security
+from fastapi.security import APIKeyHeader
 
 from app.core.config import Settings, get_settings
+
+infrastructure_api_key_header = APIKeyHeader(
+    name="X-Infrastructure-Api-Key",
+    auto_error=False,
+    description="Operator API key (INFRASTRUCTURE_API_KEY). Required in production.",
+)
 from app.exceptions.domain import ForbiddenError, UnauthorizedError
 
 
 def require_infrastructure_operator(
     settings: Annotated[Settings, Depends(get_settings)],
-    api_key: Annotated[str | None, Header(alias="X-Infrastructure-Api-Key")] = None,
+    api_key: Annotated[str | None, Security(infrastructure_api_key_header)] = None,
 ) -> None:
     """
     Verify the caller may access infrastructure operator HTTP routes.
