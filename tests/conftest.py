@@ -14,7 +14,7 @@ pytest_plugins = ["tests.conftest_marketing"]
 
 @pytest.fixture(autouse=True)
 def _test_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Use safe defaults for tests."""
+    """Use safe defaults for hermetic tests (in-memory SQLite unless TEST_DATABASE_URL set)."""
     monkeypatch.setenv(
         "JWT_SECRET",
         os.environ.get("JWT_SECRET", "test-secret-key-32chars-minimum!!"),
