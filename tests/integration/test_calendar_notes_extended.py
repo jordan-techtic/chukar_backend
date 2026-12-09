@@ -1,6 +1,5 @@
 """Extended calendar note tests for CF-308 validation and errors."""
 
-import uuid
 
 from fastapi.testclient import TestClient
 

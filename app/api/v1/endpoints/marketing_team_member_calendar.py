@@ -4,6 +4,8 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -69,13 +71,16 @@ def get_calendar_list_query(
     limit: int = Query(20, ge=1, le=100, description="Page size (max 100)."),
 ) -> CalendarListQuery:
     """Parse calendar list query parameters."""
-    return CalendarListQuery(
-        search=search,
-        start_date=start_date,
-        end_date=end_date,
-        page=page,
-        limit=limit,
-    )
+    try:
+        return CalendarListQuery(
+            search=search,
+            start_date=start_date,
+            end_date=end_date,
+            page=page,
+            limit=limit,
+        )
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from exc
 
 
 @router.get(

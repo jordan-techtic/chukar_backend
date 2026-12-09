@@ -64,7 +64,7 @@ def regular_user(marketing_session: Session) -> User:
         email="user@test.com",
         first_name="Regular",
         last_name="User",
-        hashed_password=hash_password("TestUser123!"),
+        hashed_password=hash_password(_PASSWORD),
         role=UserRole.MARKETING_TEAM_MEMBER.value,
         is_active=True,
     )

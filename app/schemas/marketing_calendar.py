@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.models.calendar_event import CalendarEvent
 from app.models.calendar_note import CalendarNote
 from app.schemas.common import ApiSuccessResponse
+from app.schemas.frontend_compat import FrontendUiFields
 from app.schemas.pagination import PageMeta
 from app.utils.datetime_parse import format_iso_datetime, parse_iso_datetime
 
@@ -60,20 +61,19 @@ class CalendarListQuery(BaseModel):
         return start, end
 
 
-class CalendarFeedEventData(BaseModel):
+class CalendarFeedEventData(FrontendUiFields):
     """Single row in the unified calendar feed."""
 
     id: str = Field(..., description="Item UUID.")
     item_type: str = Field(..., description="Either event or note.")
     title: str = Field(..., description="Display title.")
+    name: str = Field(..., description="Alias of title for UI bindings.")
     start_date: str = Field(..., description="Start datetime ISO 8601 UTC.")
     end_date: str = Field(..., description="End datetime ISO 8601 UTC.")
     description: str | None = Field(
         default=None,
         description="Optional description or note body.",
     )
-    link: str | None = Field(default=None, description="Optional deep link.")
-    profile: str | None = Field(default=None, description="Optional profile label.")
 
     @classmethod
     def from_event(cls, event: CalendarEvent) -> Self:
@@ -82,11 +82,10 @@ class CalendarFeedEventData(BaseModel):
             id=str(event.id),
             item_type="event",
             title=event.title,
+            name=event.title,
             start_date=format_iso_datetime(event.start_date),
             end_date=format_iso_datetime(event.end_date),
             description=event.description,
-            link=None,
-            profile=None,
         )
 
     @classmethod
@@ -97,11 +96,10 @@ class CalendarFeedEventData(BaseModel):
             id=str(note.id),
             item_type="note",
             title=note.title,
+            name=note.title,
             start_date=stamp,
             end_date=stamp,
             description=note.content,
-            link=None,
-            profile=None,
         )
 
 

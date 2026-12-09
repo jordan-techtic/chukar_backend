@@ -14,6 +14,10 @@ class ApiSuccessResponse[T](BaseModel):
 
     success: Literal[True] = True
     message: str = Field(..., description="Human-readable success message for the UI.")
+    error: Literal[None] = Field(
+        default=None,
+        description="Always null on success; populated on errors via ApiErrorResponse.",
+    )
     data: T | None = Field(default=None, description="Optional response payload.")
 
 
@@ -33,6 +37,40 @@ class ErrorBody(BaseModel):
 
 class ApiErrorResponse(BaseModel):
     """Documented error envelope (runtime handlers also set `detail` for CF-284)."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "success": False,
+                    "message": "Validation failed.",
+                    "error": {"code": "VALIDATION_ERROR", "details": []},
+                    "detail": [],
+                },
+                {
+                    "success": False,
+                    "message": "Missing or invalid authorization header.",
+                    "error": {"code": "UNAUTHORIZED", "details": None},
+                    "detail": "Missing or invalid authorization header.",
+                },
+                {
+                    "success": False,
+                    "message": "Forbidden for this role.",
+                    "error": {"code": "FORBIDDEN", "details": None},
+                    "detail": "Forbidden for this role.",
+                },
+                {
+                    "success": False,
+                    "message": "An activity with this name already exists.",
+                    "error": {
+                        "code": "ACTIVITY_NAME_EXISTS",
+                        "details": None,
+                    },
+                    "detail": "An activity with this name already exists.",
+                },
+            ]
+        }
+    )
 
     success: Literal[False] = False
     message: str = Field(..., description="Human-readable, UI-safe message.")

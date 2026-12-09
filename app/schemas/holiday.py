@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.holiday import Holiday
 from app.schemas.common import ApiSuccessResponse
+from app.schemas.frontend_compat import FrontendUiFields
 from app.schemas.pagination import PageMeta
 
 
@@ -54,7 +55,7 @@ class HolidayCreateRequest(BaseModel):
         return value
 
 
-class HolidayData(BaseModel):
+class HolidayData(FrontendUiFields):
     """Holiday representation for API responses."""
 
     id: str = Field(..., description="Holiday UUID.")

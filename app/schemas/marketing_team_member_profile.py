@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from app.schemas.common import ApiSuccessResponse
+from app.schemas.frontend_compat import FrontendUiFields
 
 _PHONE_PATTERN = re.compile(r"^[+]?[0-9\s\-()]{7,25}$")
 
@@ -120,7 +121,7 @@ class PasswordChangeRequest(BaseModel):
     confirm_password: str = Field(..., min_length=1, description="Must match new_password.")
 
 
-class ProfileData(BaseModel):
+class ProfileData(FrontendUiFields):
     """Profile fields returned after a successful update."""
 
     id: str = Field(..., description="User UUID.")
@@ -130,6 +131,7 @@ class ProfileData(BaseModel):
     phone_number: str | None = None
     bio: str | None = None
     role: str = Field(..., description="User role slug.", examples=["marketing-team-member"])
+    name: str = Field(..., description="Full display name for UI bindings.")
 
     @classmethod
     def from_user(cls, user: User) -> Self:
@@ -140,8 +142,10 @@ class ProfileData(BaseModel):
             last_name=user.last_name,
             email=user.email,
             phone_number=user.phone_number,
+            phone=user.phone_number,
             bio=user.bio,
             role=user.role,
+            name=f"{user.first_name} {user.last_name}".strip(),
         )
 
 

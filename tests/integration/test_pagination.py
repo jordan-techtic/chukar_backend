@@ -6,8 +6,9 @@ ACTIVITIES = "/api/v1/marketing-team-member/activities"
 EVENTS = "/api/v1/marketing-team-member/events"
 HOLIDAYS = "/api/v1/marketing-team-member/holidays"
 CALENDAR = "/api/v1/marketing-team-member/calendar"
+NOTES = "/api/v1/marketing-team-member/calendar/notes"
 
-_CALENDAR_BODY = {"name": "Paginated Activity", "date_range": "Jan 1 - 31", "description": "x"}
+_NOTE_BODY = {"title": "Paginated note", "content": "Calendar feed item for filter test."}
 
 
 def _seed_activities(client: TestClient, headers: dict[str, str], count: int) -> None:
@@ -106,9 +107,9 @@ def test_calendar_pagination_and_filters(
 ) -> None:
     """CF-308: calendar list supports pagination and ISO date filters."""
     marketing_member_client.post(
-        ACTIVITIES,
+        NOTES,
         headers=member_headers,
-        json=_CALENDAR_BODY,
+        json=_NOTE_BODY,
     )
     resp = marketing_member_client.get(
         CALENDAR,

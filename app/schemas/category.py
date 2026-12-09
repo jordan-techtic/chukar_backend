@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.category import Category
 from app.schemas.common import ApiSuccessResponse
+from app.schemas.frontend_compat import FrontendUiFields
 
 
 class CategoryCreateRequest(BaseModel):
@@ -56,7 +57,7 @@ class CategoryCreateRequest(BaseModel):
         return value
 
 
-class CategoryData(BaseModel):
+class CategoryData(FrontendUiFields):
     """Category representation for API responses."""
 
     id: str = Field(..., description="Category UUID.")

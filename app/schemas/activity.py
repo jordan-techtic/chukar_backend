@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.models.activity import Activity
 from app.schemas.common import ApiSuccessResponse
+from app.schemas.frontend_compat import FrontendUiFields
 from app.schemas.pagination import PageMeta
 from app.utils.date_range import validate_date_range_format
 
@@ -226,7 +227,7 @@ class ActivityListQuery(BaseModel):
         return (self.page - 1) * self.limit
 
 
-class ActivityData(BaseModel):
+class ActivityData(FrontendUiFields):
     """Activity payload for clients."""
 
     id: str = Field(
@@ -246,8 +247,7 @@ class ActivityData(BaseModel):
     end_date: str = Field(..., description="End date YYYY-MM-DD.")
     event_title: str = Field(..., min_length=1, max_length=100)
     event_subtitle: str = Field(..., max_length=100)
-    link: str | None = Field(default=None, description="Optional deep link for calendar UI.")
-    profile: str | None = Field(default=None, description="Optional profile label for UI.")
+    title: str = Field(..., description="Alias of event_title for calendar UI.")
 
     @classmethod
     def from_activity(cls, activity: Activity) -> Self:
@@ -262,8 +262,7 @@ class ActivityData(BaseModel):
             end_date=activity.end_date.isoformat(),
             event_title=activity.event_title,
             event_subtitle=activity.event_subtitle,
-            link=None,
-            profile=None,
+            title=activity.event_title,
         )
 
 

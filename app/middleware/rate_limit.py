@@ -16,11 +16,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(self, app, settings: Settings) -> None:
         super().__init__(app)
         self._limit = settings.rate_limit_per_minute
+        self._environment = (settings.environment or "").strip().lower()
         self._hits: dict[str, deque[float]] = defaultdict(deque)
 
     async def dispatch(self, request: Request, call_next) -> Response:
         """Apply rate limiting before forwarding the request."""
-        if self._limit <= 0:
+        if self._limit <= 0 or self._environment == "development":
             return await call_next(request)
 
         client_ip = request.client.host if request.client else "unknown"

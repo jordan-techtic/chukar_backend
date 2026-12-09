@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.calendar_note import CalendarNote
 from app.schemas.common import ApiSuccessResponse
+from app.schemas.frontend_compat import FrontendUiFields
 
 
 class CalendarNoteCreateRequest(BaseModel):
@@ -74,15 +75,14 @@ class CalendarNoteUpdateRequest(BaseModel):
         return value
 
 
-class CalendarNoteData(BaseModel):
+class CalendarNoteData(FrontendUiFields):
     """Note response payload."""
 
     id: str = Field(..., description="Note UUID.")
     title: str = Field(..., description="Note title.")
     content: str = Field(..., description="Note content.")
     description: str = Field(..., description="Alias of content for calendar UI.")
-    link: str | None = Field(default=None, description="Optional deep link.")
-    profile: str | None = Field(default=None, description="Optional profile label.")
+    name: str = Field(..., description="Alias of title for list bindings.")
 
     @classmethod
     def from_note(cls, note: CalendarNote) -> Self:
@@ -90,10 +90,9 @@ class CalendarNoteData(BaseModel):
         return cls(
             id=str(note.id),
             title=note.title,
+            name=note.title,
             content=note.content,
             description=note.content,
-            link=None,
-            profile=None,
         )
 
 

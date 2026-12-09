@@ -18,7 +18,14 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="Chukar Backend API",
-        description="Marketing calendar backend (FastAPI + PostgreSQL + JWT).",
+        description=(
+        "Marketing calendar backend (FastAPI + PostgreSQL + JWT).\n\n"
+        "## Authentication\n"
+        "Protected routes require `Authorization: Bearer <access_token>`. "
+        "Access tokens are local JWTs with `sub` set to the user UUID string. "
+        "Marketing Team Member routes require role `marketing-team-member`.\n\n"
+        "Public: `GET /api/v1/health`."
+    ),
         version="0.1.0",
         openapi_url="/openapi.json",
         docs_url="/docs",
