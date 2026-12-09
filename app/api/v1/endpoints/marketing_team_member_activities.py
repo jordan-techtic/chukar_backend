@@ -1,0 +1,146 @@
+"""Marketing team member activity routes."""
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Path, Query, Response
+from sqlalchemy.orm import Session
+
+from app.core.activity_types import ALLOWED_ACTIVITY_TYPES_LIST
+from app.db.session import get_db
+from app.dependencies.auth import require_role
+from app.models.user import User, UserRole
+from app.repositories.activity_repository import ActivityRepository
+from app.schemas.activity import (
+    ActivityCreateRequest,
+    ActivityCreateSuccessResponse,
+    ActivityListSuccessResponse,
+    ActivityUpdateRequest,
+    ActivityUpdateSuccessResponse,
+)
+from app.schemas.activity_sort import ALLOWED_ACTIVITY_SORT_FIELDS
+from app.schemas.pagination import PaginationParams
+from app.services.activity_service import ActivityService
+
+router = APIRouter(
+    prefix="/marketing-team-member",
+    tags=["Marketing Team Member — Activities"],
+)
+
+marketing_team_member_user = require_role(UserRole.MARKETING_TEAM_MEMBER.value)
+
+
+def get_activity_service(db: Annotated[Session, Depends(get_db)]) -> ActivityService:
+    """Provide an activity service for the request."""
+    return ActivityService(ActivityRepository(db))
+
+
+@router.get(
+    "/activities",
+    response_model=ActivityListSuccessResponse,
+    summary="List marketing activities",
+    description=(
+        "Returns paginated active activities for the monthly calendar. "
+        f"Allowed sort values: {', '.join(sorted(ALLOWED_ACTIVITY_SORT_FIELDS))}."
+    ),
+    responses={
+        200: {"description": "Activities retrieved (may be empty)."},
+        400: {"description": "Invalid sort field."},
+        401: {"description": "Unauthenticated."},
+        403: {"description": "Forbidden."},
+        422: {"description": "Invalid pagination parameters."},
+        500: {"description": "Server error."},
+    },
+)
+def list_activities(
+    _user: Annotated[User, Depends(marketing_team_member_user)],
+    service: Annotated[ActivityService, Depends(get_activity_service)],
+    search: Annotated[str | None, Query(description="Search name, date range, or description.")] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    sort: Annotated[str | None, Query(description="Sort field (allow-listed).")] = None,
+) -> ActivityListSuccessResponse:
+    """List activities with pagination, search, and sorting."""
+    pagination = PaginationParams(page=page, limit=limit)
+    data = service.list_activities(search=search, pagination=pagination, sort=sort)
+    return ActivityListSuccessResponse(message="Activities retrieved successfully.", data=data)
+
+
+@router.post(
+    "/activities",
+    response_model=ActivityCreateSuccessResponse,
+    status_code=201,
+    summary="Create a marketing activity",
+    description=(
+        "Creates an activity for the monthly calendar (`name`, `date_range`) or "
+        "create-activity-popup (`activity_type`, `activity_name`, …). "
+        f"Popup activity_type values: {', '.join(ALLOWED_ACTIVITY_TYPES_LIST)}."
+    ),
+    responses={
+        201: {"description": "Activity created successfully."},
+        400: {"description": "Invalid popup activity_type or end_date."},
+        401: {"description": "Unauthenticated."},
+        403: {"description": "Forbidden."},
+        409: {"description": "Duplicate activity name or popup conflict."},
+        422: {"description": "Validation failed."},
+        500: {"description": "Server error."},
+    },
+)
+def create_activity(
+    body: ActivityCreateRequest,
+    _user: Annotated[User, Depends(marketing_team_member_user)],
+    service: Annotated[ActivityService, Depends(get_activity_service)],
+) -> ActivityCreateSuccessResponse:
+    """Create a new marketing activity."""
+    created = service.create_activity(body)
+    return ActivityCreateSuccessResponse(
+        message="Activity created successfully.",
+        data=created,
+    )
+
+
+@router.put(
+    "/activities/{activity_id}",
+    response_model=ActivityUpdateSuccessResponse,
+    summary="Update a marketing activity",
+    responses={
+        200: {"description": "Activity updated."},
+        401: {"description": "Unauthenticated."},
+        403: {"description": "Forbidden."},
+        404: {"description": "Activity not found."},
+        409: {"description": "Duplicate name."},
+        422: {"description": "Validation error."},
+        500: {"description": "Server error."},
+    },
+)
+def update_activity(
+    activity_id: Annotated[uuid.UUID, Path(description="Activity UUID.")],
+    body: ActivityUpdateRequest,
+    _user: Annotated[User, Depends(marketing_team_member_user)],
+    service: Annotated[ActivityService, Depends(get_activity_service)],
+) -> ActivityUpdateSuccessResponse:
+    """Update an existing monthly calendar activity."""
+    updated = service.update_activity(activity_id, body)
+    return ActivityUpdateSuccessResponse(message="Activity updated successfully.", data=updated)
+
+
+@router.delete(
+    "/activities/{activity_id}",
+    status_code=204,
+    summary="Delete a marketing activity",
+    responses={
+        204: {"description": "Activity deleted."},
+        401: {"description": "Unauthenticated."},
+        403: {"description": "Forbidden."},
+        404: {"description": "Activity not found."},
+        500: {"description": "Server error."},
+    },
+)
+def delete_activity(
+    activity_id: Annotated[uuid.UUID, Path(description="Activity UUID.")],
+    _user: Annotated[User, Depends(marketing_team_member_user)],
+    service: Annotated[ActivityService, Depends(get_activity_service)],
+) -> Response:
+    """Delete an activity."""
+    service.delete_activity(activity_id)
+    return Response(status_code=204)

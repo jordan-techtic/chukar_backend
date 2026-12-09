@@ -1,0 +1,1 @@
+"""Chukar marketing calendar backend application package."""
