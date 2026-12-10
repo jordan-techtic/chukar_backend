@@ -41,6 +41,19 @@ COMMON_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
             }
         },
     },
+    404: {
+        "description": "Resource not found or inactive.",
+        "content": {
+            "application/json": {
+                "example": {
+                    "detail": {
+                        "message": "Activity not found.",
+                        "code": "NOT_FOUND",
+                    }
+                }
+            }
+        },
+    },
     409: {
         "description": "Conflict with existing data (duplicate name, email, etc.).",
         "content": {
@@ -91,9 +104,34 @@ def attach_openapi_metadata(app: FastAPI) -> None:
     schema = app.openapi_schema
     schema.setdefault("components", {})
     schema["components"].setdefault("securitySchemes", {})
-    schema["components"]["securitySchemes"]["BearerAuth"] = {
-        "type": "http",
-        "scheme": "bearer",
-        "bearerFormat": "JWT",
-        "description": "Marketing team member access token from login/auth service.",
-    }
+    schemes = schema["components"]["securitySchemes"]
+    bearer = schemes.get("BearerAuth") or schemes.get("HTTPBearer")
+    if bearer is not None:
+        schemes["BearerAuth"] = {
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "JWT",
+            "description": bearer.get(
+                "description",
+                "Marketing team member access token (Bearer JWT).",
+            ),
+        }
+        schemes.pop("HTTPBearer", None)
+    else:
+        schemes["BearerAuth"] = {
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "JWT",
+            "description": "Marketing team member access token from login/auth service.",
+        }
+
+    for path_item in schema.get("paths", {}).values():
+        for operation in path_item.values():
+            if not isinstance(operation, dict) or "security" not in operation:
+                continue
+            operation["security"] = [
+                {"BearerAuth": req.get("HTTPBearer", req.get("BearerAuth", []))}
+                if isinstance(req, dict)
+                else {"BearerAuth": []}
+                for req in operation["security"]
+            ]
