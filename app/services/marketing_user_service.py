@@ -12,7 +12,11 @@ from app.core.security import hash_password
 from app.exceptions.domain import ConflictError
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
-from app.schemas.marketing_user import ManagedUserListData, ManagedUserResponse, UserInviteRequest
+from app.schemas.marketing_user import (
+    ManagedUserListData,
+    ManagedUserResponse,
+    UserInviteRequest,
+)
 from app.schemas.pagination import PaginationParams, build_pagination_meta
 from app.utils.datetime_parse import format_iso8601_z
 

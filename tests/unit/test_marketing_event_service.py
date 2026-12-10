@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -12,7 +10,10 @@ from sqlalchemy.pool import StaticPool
 import app.models  # noqa: F401
 from app.db.base import Base
 from app.exceptions.domain import ConflictError, NotFoundError
-from app.schemas.marketing_event import MarketingEventCreateRequest, MarketingEventUpdateRequest
+from app.schemas.marketing_event import (
+    MarketingEventCreateRequest,
+    MarketingEventUpdateRequest,
+)
 from app.schemas.pagination import PaginationParams
 from app.services.marketing_event_service import MarketingEventService
 

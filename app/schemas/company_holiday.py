@@ -8,7 +8,7 @@ from typing import Any, Self
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.pagination import PaginationMeta
-from app.utils.datetime_parse import format_iso8601_date, parse_iso8601_date
+from app.utils.datetime_parse import parse_iso8601_date
 
 
 class HolidayCreateRequest(BaseModel):

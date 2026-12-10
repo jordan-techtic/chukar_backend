@@ -6,8 +6,13 @@ from sqlalchemy.orm import Session
 
 from app.exceptions.domain import BadRequestError, ConflictError
 from app.models.activity_type_catalog import ActivityTypeCatalog
-from app.repositories.activity_type_catalog_repository import ActivityTypeCatalogRepository
-from app.schemas.activity_type_catalog import ActivityTypeCreateRequest, ActivityTypeResponse
+from app.repositories.activity_type_catalog_repository import (
+    ActivityTypeCatalogRepository,
+)
+from app.schemas.activity_type_catalog import (
+    ActivityTypeCreateRequest,
+    ActivityTypeResponse,
+)
 
 EMAIL_SUBJECT_MAX_LENGTH = 255
 

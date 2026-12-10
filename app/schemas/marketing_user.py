@@ -7,7 +7,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
-from app.core.manage_user_roles import ALLOWED_MANAGE_USER_ROLES
 from app.schemas.pagination import PaginationMeta
 
 

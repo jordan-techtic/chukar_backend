@@ -11,7 +11,10 @@ from app.clients.google_analytics_client import GoogleAnalyticsClient
 from app.clients.sendgrid_client import SendGridClient
 from app.exceptions.domain import BadRequestError, ConflictError, NotFoundError
 from app.models.marketing_event import MarketingEvent
-from app.repositories.marketing_event_repository import ALLOWED_SORT_COLUMNS, MarketingEventRepository
+from app.repositories.marketing_event_repository import (
+    ALLOWED_SORT_COLUMNS,
+    MarketingEventRepository,
+)
 from app.schemas.marketing_event import (
     MarketingEventCreateRequest,
     MarketingEventListData,
