@@ -13,7 +13,6 @@ from app.core.config import Settings, get_settings
 
 @pytest.fixture(autouse=True)
 def _clear_settings_cache() -> None:
-    """Ensure JWT and settings caches do not leak between tests."""
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -21,14 +20,15 @@ def _clear_settings_cache() -> None:
 
 @pytest.fixture(autouse=True)
 def _test_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pin environment for hermetic tests."""
     monkeypatch.setenv("JWT_SECRET", "test-secret-key-32chars-minimum!!")
     monkeypatch.setenv("ENVIRONMENT", "testing")
-    monkeypatch.setenv("DATABASE_URL", os.environ.get("TEST_DATABASE_URL", "sqlite://"))
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        os.environ.get("TEST_DATABASE_URL", "sqlite://"),
+    )
     get_settings.cache_clear()
 
 
 @pytest.fixture
 def test_settings() -> Settings:
-    """Settings for unit tests."""
     return get_settings()
