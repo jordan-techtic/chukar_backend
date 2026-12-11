@@ -51,9 +51,9 @@ class CalendarEventService:
             start_raw=payload.start_date,
             end_raw=payload.end_date,
         )
-        if self._events.get_by_title(payload.title):
+        if self._events.get_by_title_on_start_date(payload.title, start):
             raise ConflictError(
-                "An event with this title already exists.",
+                "An event with this title already exists on the same start date.",
                 code="EVENT_TITLE_EXISTS",
             )
 
@@ -62,19 +62,32 @@ class CalendarEventService:
             start_date=start,
             end_date=end,
             description=payload.description,
+            campaign_code=payload.campaign_code,
+            cost=payload.cost,
             created_by_id=created_by_id,
             is_active=True,
         )
         return self._events.create(event)
 
+    def get_event(self, event_id: uuid.UUID) -> CalendarEvent:
+        """Return one active event or raise not found."""
+        event = self._events.get_by_id(event_id)
+        if event is None:
+            raise NotFoundError("Event not found.", code="EVENT_NOT_FOUND")
+        return event
+
     def list_events(self, query: EventListQuery) -> tuple[list[CalendarEvent], int]:
         """List events with optional overlap filters and pagination."""
         range_start, range_end = query.parsed_range()
+        sort_desc = query.sort in {"start_date", "end_date", "created_at"}
         return self._events.list_active(
             range_start=range_start,
             range_end=range_end,
+            search=query.search,
             offset=query.offset,
             limit=query.limit,
+            sort_field=query.sort,
+            sort_desc=sort_desc,
         )
 
     def update_event(self, event_id: uuid.UUID, payload: EventUpdateRequest) -> CalendarEvent:
@@ -83,14 +96,8 @@ class CalendarEventService:
         if event is None:
             raise NotFoundError("Event not found.", code="EVENT_NOT_FOUND")
 
-        if payload.title is not None and payload.title != event.title:
-            if self._events.get_by_title(payload.title, exclude_id=event_id):
-                raise ConflictError(
-                    "An event with this title already exists.",
-                    code="EVENT_TITLE_EXISTS",
-                )
-            event.title = payload.title
-
+        new_start = event.start_date
+        new_end = event.end_date
         if payload.start_date is not None or payload.end_date is not None:
             start_raw = (
                 payload.start_date
@@ -106,8 +113,25 @@ class CalendarEventService:
             event.start_date = new_start
             event.end_date = new_end
 
+        effective_title = payload.title if payload.title is not None else event.title
+        if payload.title is not None and effective_title != event.title:
+            event.title = payload.title
+        if self._events.get_by_title_on_start_date(
+            effective_title,
+            new_start,
+            exclude_id=event_id,
+        ):
+            raise ConflictError(
+                "An event with this title already exists on the same start date.",
+                code="EVENT_TITLE_EXISTS",
+            )
+
         if payload.description is not None:
             event.description = payload.description
+        if payload.campaign_code is not None:
+            event.campaign_code = payload.campaign_code
+        if payload.cost is not None:
+            event.cost = payload.cost
 
         return self._events.save(event)
 

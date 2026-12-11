@@ -21,16 +21,30 @@ class HolidayRepository:
             return None
         return holiday
 
-    def get_by_name(self, holiday_name: str) -> Holiday | None:
+    def get_by_name(
+        self,
+        holiday_name: str,
+        *,
+        exclude_id: uuid.UUID | None = None,
+    ) -> Holiday | None:
         """Load an active holiday by unique name."""
         stmt = select(Holiday).where(
             Holiday.holiday_name == holiday_name,
             Holiday.is_active.is_(True),
         )
+        if exclude_id is not None:
+            stmt = stmt.where(Holiday.id != exclude_id)
         return self._db.scalars(stmt).first()
 
     def create(self, holiday: Holiday) -> Holiday:
         """Persist a new holiday."""
+        self._db.add(holiday)
+        self._db.commit()
+        self._db.refresh(holiday)
+        return holiday
+
+    def save(self, holiday: Holiday) -> Holiday:
+        """Commit changes to an existing holiday."""
         self._db.add(holiday)
         self._db.commit()
         self._db.refresh(holiday)

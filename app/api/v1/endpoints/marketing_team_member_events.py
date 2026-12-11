@@ -1,7 +1,7 @@
 """Marketing Team Member week calendar event routes."""
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
@@ -13,10 +13,11 @@ from app.repositories.calendar_event_repository import CalendarEventRepository
 from app.schemas.calendar_event import (
     EventCreateRequest,
     EventCreateSuccessResponse,
+    EventData,
+    EventDetailSuccessResponse,
     EventListData,
     EventListQuery,
     EventListSuccessResponse,
-    EventMutationData,
     EventUpdateRequest,
     EventUpdateSuccessResponse,
 )
@@ -57,11 +58,26 @@ def get_event_list_query(
         description="Filter events overlapping this range end (ISO 8601 datetime).",
         examples=["2023-09-07T23:59:59Z"],
     ),
+    search: str | None = Query(
+        default=None,
+        description="Search title, description, or campaign code.",
+    ),
     page: int = Query(1, ge=1, description="Page number (1-based)."),
     limit: int = Query(20, ge=1, le=100, description="Page size (max 100)."),
+    sort: Literal["start_date", "title", "created_at", "end_date"] = Query(
+        "start_date",
+        description="Allow-listed sort field.",
+    ),
 ) -> EventListQuery:
     """Parse list query parameters."""
-    return EventListQuery(start_date=start_date, end_date=end_date, page=page, limit=limit)
+    return EventListQuery(
+        start_date=start_date,
+        end_date=end_date,
+        search=search,
+        page=page,
+        limit=limit,
+        sort=sort,
+    )
 
 
 @router.get(
@@ -90,6 +106,27 @@ def list_events(
     )
 
 
+@router.get(
+    "/events/{event_id}",
+    response_model=EventDetailSuccessResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get a calendar event",
+    description="Returns one active calendar event by id. Requires marketing-team-member auth.",
+    responses=_ERROR_RESPONSES,
+)
+def get_event(
+    event_id: uuid.UUID,
+    _user: MarketingMemberUser,
+    service: Annotated[CalendarEventService, Depends(get_calendar_event_service)],
+) -> EventDetailSuccessResponse:
+    """Retrieve a single calendar event."""
+    event = service.get_event(event_id)
+    return EventDetailSuccessResponse(
+        message="Event retrieved successfully.",
+        data=EventData.from_event(event),
+    )
+
+
 @router.post(
     "/events",
     response_model=EventCreateSuccessResponse,
@@ -110,7 +147,7 @@ def create_event(
     event = service.create_event(body, created_by_id=user.id)
     return EventCreateSuccessResponse(
         message="Event created successfully.",
-        data=EventMutationData.from_event(event),
+        data=EventData.from_event(event),
     )
 
 
@@ -132,7 +169,7 @@ def update_event(
     event = service.update_event(event_id, body)
     return EventUpdateSuccessResponse(
         message="Event updated successfully.",
-        data=EventMutationData.from_event(event),
+        data=EventData.from_event(event),
     )
 
 

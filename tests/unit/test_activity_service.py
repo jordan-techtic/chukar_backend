@@ -170,3 +170,57 @@ def test_update_calendar_activity(activity_service: tuple[ActivityService, Sessi
     )
     assert updated.activity_name == "Updated"
     assert updated.date_range == "Sep 14 - 30"
+
+
+def test_create_manage_activity_success(activity_service: tuple[ActivityService, Session]) -> None:
+    """Manage-activity contract creates row with notes."""
+    service, _session = activity_service
+    payload = ActivityCreateRequest(
+        activity_name="Email send",
+        activity_type="Email send",
+        notes="Audience notes",
+    )
+    activity = service.create_activity(payload, created_by_id=None)
+    assert activity.activity_type == "Email send"
+    assert activity.description == "Audience notes"
+
+
+def test_create_manage_activity_duplicate_name(
+    activity_service: tuple[ActivityService, Session],
+) -> None:
+    """Duplicate manage activity name raises conflict."""
+    service, session = activity_service
+    session.add(
+        Activity(
+            activity_name="Newsletter",
+            date_range="2026-01-01",
+            event_title="Newsletter",
+            event_subtitle="",
+            activity_type="Email send",
+            description="",
+            end_date=date(2026, 1, 1),
+            is_active=True,
+        )
+    )
+    session.commit()
+    payload = ActivityCreateRequest(
+        activity_name="Newsletter",
+        activity_type="Blog post",
+    )
+    with pytest.raises(ConflictError) as exc:
+        service.create_activity(payload, created_by_id=None)
+    assert exc.value.code == "ACTIVITY_NAME_EXISTS"
+
+
+def test_create_manage_activity_invalid_type(
+    activity_service: tuple[ActivityService, Session],
+) -> None:
+    """Invalid manage activity type raises bad request."""
+    service, _session = activity_service
+    payload = ActivityCreateRequest(
+        activity_name="Bad Type",
+        activity_type="Invalid",
+    )
+    with pytest.raises(BadRequestError) as exc:
+        service.create_activity(payload, created_by_id=None)
+    assert exc.value.code == "INVALID_ACTIVITY_TYPE"

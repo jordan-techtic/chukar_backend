@@ -32,6 +32,11 @@ class User(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         nullable=False,
         default=UserRole.MARKETING_TEAM_MEMBER.value,
     )
+    management_role: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="User",
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     @property

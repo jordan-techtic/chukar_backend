@@ -7,19 +7,27 @@ from app.models.activity import Activity
 from app.repositories.activity_repository import ActivityRepository
 from app.schemas.activity import (
     ALLOWED_ACTIVITY_TYPES,
+    MANAGE_ACTIVITY_TYPES,
     ActivityCreateRequest,
     ActivityListQuery,
     ActivityUpdateRequest,
 )
+from app.services.activity_notification_service import ActivityNotificationService
+from app.utils.campaign_code import generate_campaign_code
 from app.utils.date_range import derive_sort_end_date, validate_date_range_format
-from app.utils.datetime_parse import parse_iso_date
+from app.utils.datetime_parse import parse_iso_date, parse_iso_datetime
 
 
 class ActivityService:
     """Use cases for marketing activities."""
 
-    def __init__(self, activity_repository: ActivityRepository) -> None:
+    def __init__(
+        self,
+        activity_repository: ActivityRepository,
+        notification_service: ActivityNotificationService | None = None,
+    ) -> None:
         self._activities = activity_repository
+        self._notifications = notification_service or ActivityNotificationService()
 
     def create_activity(
         self,
@@ -30,6 +38,12 @@ class ActivityService:
         """Create an activity after validation and uniqueness checks."""
         if payload.is_calendar_contract():
             return self._create_calendar_activity(payload, created_by_id=created_by_id)
+        if payload.is_annual_date_contract():
+            return self._create_annual_date_activity(payload, created_by_id=created_by_id)
+        if payload.is_campaign_contract():
+            return self._create_campaign_activity(payload, created_by_id=created_by_id)
+        if payload.is_manage_activity_contract():
+            return self._create_manage_activity(payload, created_by_id=created_by_id)
         return self._create_popup_activity(payload, created_by_id=created_by_id)
 
     def _create_calendar_activity(
@@ -60,6 +74,145 @@ class ActivityService:
             is_active=True,
         )
         return self._activities.create(activity)
+
+    def _create_annual_date_activity(
+        self,
+        payload: ActivityCreateRequest,
+        *,
+        created_by_id: uuid.UUID | None,
+    ) -> Activity:
+        """Create via annual-calendar title/date contract."""
+        assert payload.title is not None
+        assert payload.date is not None
+        try:
+            scheduled = parse_iso_datetime(payload.date.strip()).date()
+        except ValueError as exc:
+            raise BadRequestError(
+                "Invalid date format. Use ISO 8601 datetime.",
+                code="INVALID_DATE",
+                fields={"date": "Invalid datetime format."},
+            ) from exc
+
+        event_title = payload.event_title or payload.title[:100]
+        if self._activities.get_by_title_on_date(event_title, scheduled):
+            raise ConflictError(
+                "An activity with this title already exists.",
+                code="ACTIVITY_NAME_EXISTS",
+            )
+
+        code = payload.campaign_code
+        if code and self._activities.get_by_campaign_code(code):
+            raise ConflictError(
+                "An activity with this campaign code already exists.",
+                code="ACTIVITY_CAMPAIGN_CODE_EXISTS",
+            )
+        if not code:
+            code = generate_campaign_code(
+                activity_date=scheduled,
+                activity_type=payload.activity_type or "Event",
+            )
+            suffix = 1
+            base_code = code
+            while self._activities.get_by_campaign_code(code):
+                code = f"{base_code}-{suffix}"
+                suffix += 1
+
+        activity = Activity(
+            activity_name=payload.activity_name or payload.title[:120],
+            date_range=scheduled.isoformat(),
+            event_title=event_title,
+            event_subtitle=payload.event_subtitle or "",
+            activity_type=payload.activity_type or "Event",
+            description=payload.description or "",
+            end_date=scheduled,
+            scheduled_date=scheduled,
+            campaign_code=code,
+            created_by_id=created_by_id,
+            is_active=True,
+        )
+        return self._activities.create(activity)
+
+    def _create_campaign_activity(
+        self,
+        payload: ActivityCreateRequest,
+        *,
+        created_by_id: uuid.UUID | None,
+    ) -> Activity:
+        """Create a campaign-scoped marketing activity."""
+        assert payload.campaign_code is not None
+        assert payload.title is not None
+        if self._activities.get_by_campaign_code(payload.campaign_code):
+            raise ConflictError(
+                "An activity with this campaign code already exists.",
+                code="ACTIVITY_CAMPAIGN_CODE_EXISTS",
+            )
+
+        from datetime import date as date_cls
+
+        scheduled = date_cls.today()
+        event_title = payload.event_title or payload.title[:100]
+        activity = Activity(
+            activity_name=payload.activity_name or payload.title[:120],
+            date_range=scheduled.isoformat(),
+            event_title=event_title,
+            event_subtitle=payload.event_subtitle or "",
+            activity_type=payload.activity_type or "Event",
+            description=payload.description or "",
+            end_date=scheduled,
+            scheduled_date=scheduled,
+            campaign_code=payload.campaign_code,
+            created_by_id=created_by_id,
+            is_active=True,
+        )
+        return self._activities.create(activity)
+
+    def _create_manage_activity(
+        self,
+        payload: ActivityCreateRequest,
+        *,
+        created_by_id: uuid.UUID | None,
+    ) -> Activity:
+        """Create via manage-activity screen contract."""
+        assert payload.activity_name is not None
+        assert payload.activity_type is not None
+
+        normalized_type = payload.activity_type.strip()
+        if normalized_type not in MANAGE_ACTIVITY_TYPES:
+            raise BadRequestError(
+                "Invalid activity type. Choose Blog post, Email send, SMS send, or Social post.",
+                code="INVALID_ACTIVITY_TYPE",
+                fields={
+                    "activity_type": (
+                        "Must be one of: Blog post, Email send, SMS send, Social post."
+                    ),
+                },
+            )
+
+        if self._activities.get_by_name(payload.activity_name):
+            raise ConflictError(
+                "An activity with this name already exists.",
+                code="ACTIVITY_NAME_EXISTS",
+            )
+
+        from datetime import date as date_cls
+
+        scheduled = date_cls.today()
+        notes = payload.notes if payload.notes is not None else ""
+        activity = Activity(
+            activity_name=payload.activity_name,
+            date_range=scheduled.isoformat(),
+            event_title=payload.activity_name[:100],
+            event_subtitle=payload.event_subtitle or "",
+            activity_type=normalized_type,
+            description=notes,
+            end_date=scheduled,
+            scheduled_date=scheduled,
+            created_by_id=created_by_id,
+            is_active=True,
+        )
+        created = self._activities.create(activity)
+        self._notifications.notify_activity_created(created)
+        return created
 
     def _create_popup_activity(
         self,
@@ -114,6 +267,13 @@ class ActivityService:
         )
         return self._activities.create(activity)
 
+    def get_activity(self, activity_id: uuid.UUID) -> Activity:
+        """Return one active activity or raise not found."""
+        activity = self._activities.get_by_id(activity_id)
+        if activity is None:
+            raise NotFoundError("Activity not found.", code="ACTIVITY_NOT_FOUND")
+        return activity
+
     def list_activities(self, query: ActivityListQuery) -> tuple[list[Activity], int]:
         """List activities with search, sort, and pagination."""
         sort_desc = query.sort in {"end_date", "created_at"}
@@ -126,10 +286,23 @@ class ActivityService:
         )
 
     def update_activity(self, activity_id: uuid.UUID, payload: ActivityUpdateRequest) -> Activity:
+        """Update an activity (manage-activity or monthly calendar contract)."""
+        if payload.is_manage_update():
+            return self._update_manage_activity(activity_id, payload)
+        return self._update_calendar_activity(activity_id, payload)
+
+    def _update_calendar_activity(
+        self,
+        activity_id: uuid.UUID,
+        payload: ActivityUpdateRequest,
+    ) -> Activity:
         """Update an activity for the monthly calendar profile menu."""
         activity = self._activities.get_by_id(activity_id)
         if activity is None:
             raise NotFoundError("Activity not found.", code="ACTIVITY_NOT_FOUND")
+
+        assert payload.name is not None
+        assert payload.date_range is not None
 
         if payload.name != activity.activity_name:
             if self._activities.get_by_name(payload.name, exclude_id=activity_id):
@@ -154,6 +327,46 @@ class ActivityService:
         activity.end_date = end
         if payload.description is not None:
             activity.description = payload.description
+
+        return self._activities.save(activity)
+
+    def _update_manage_activity(
+        self,
+        activity_id: uuid.UUID,
+        payload: ActivityUpdateRequest,
+    ) -> Activity:
+        """Update manage-activity screen row."""
+        activity = self._activities.get_by_id(activity_id)
+        if activity is None:
+            raise NotFoundError("Activity not found.", code="ACTIVITY_NOT_FOUND")
+
+        assert payload.activity_name is not None
+        assert payload.activity_type is not None
+
+        normalized_type = payload.activity_type.strip()
+        if normalized_type not in MANAGE_ACTIVITY_TYPES:
+            raise BadRequestError(
+                "Invalid activity type. Choose Blog post, Email send, SMS send, or Social post.",
+                code="INVALID_ACTIVITY_TYPE",
+                fields={
+                    "activity_type": (
+                        "Must be one of: Blog post, Email send, SMS send, Social post."
+                    ),
+                },
+            )
+
+        if payload.activity_name != activity.activity_name:
+            if self._activities.get_by_name(payload.activity_name, exclude_id=activity_id):
+                raise ConflictError(
+                    "An activity with this name already exists.",
+                    code="ACTIVITY_NAME_EXISTS",
+                )
+
+        activity.activity_name = payload.activity_name
+        activity.event_title = payload.activity_name[:100]
+        activity.activity_type = normalized_type
+        if payload.notes is not None:
+            activity.description = payload.notes
 
         return self._activities.save(activity)
 

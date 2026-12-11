@@ -7,13 +7,14 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.dependencies.auth import require_role
+from app.dependencies.auth import get_current_user, require_role
 from app.models.user import User, UserRole
 from app.repositories.activity_repository import ActivityRepository
 from app.schemas.activity import (
     ActivityCreateRequest,
     ActivityCreateSuccessResponse,
     ActivityData,
+    ActivityDetailSuccessResponse,
     ActivityListData,
     ActivityListQuery,
     ActivityListSuccessResponse,
@@ -21,6 +22,7 @@ from app.schemas.activity import (
     ActivityUpdateSuccessResponse,
 )
 from app.schemas.common import ApiErrorResponse
+from app.services.activity_notification_service import ActivityNotificationService
 from app.services.activity_service import ActivityService
 
 router = APIRouter(
@@ -29,6 +31,7 @@ router = APIRouter(
 )
 
 MarketingMemberUser = Annotated[User, Depends(require_role(UserRole.MARKETING_TEAM_MEMBER))]
+AuthenticatedUser = Annotated[User, Depends(get_current_user)]
 
 _ERROR_RESPONSES: dict[int, dict] = {
     400: {
@@ -40,7 +43,7 @@ _ERROR_RESPONSES: dict[int, dict] = {
     404: {"model": ApiErrorResponse, "description": "Activity not found."},
     409: {
         "model": ApiErrorResponse,
-        "description": "Duplicate activity name or title conflict.",
+        "description": "Duplicate activity name, title, or campaign code.",
     },
     422: {"model": ApiErrorResponse, "description": "Request validation failed."},
     500: {"model": ApiErrorResponse, "description": "Unexpected server error."},
@@ -49,7 +52,10 @@ _ERROR_RESPONSES: dict[int, dict] = {
 
 def get_activity_service(db: Annotated[Session, Depends(get_db)]) -> ActivityService:
     """Provide an activity service for the request."""
-    return ActivityService(ActivityRepository(db))
+    return ActivityService(
+        ActivityRepository(db),
+        ActivityNotificationService(),
+    )
 
 
 def get_activity_list_query(
@@ -74,14 +80,14 @@ def get_activity_list_query(
     status_code=status.HTTP_200_OK,
     summary="List marketing activities",
     description=(
-        "Returns paginated active activities for the monthly calendar profile menu. "
+        "Returns paginated active activities for calendar and manage-activity views. "
         "Supports `search`, `page`, `limit`, and allow-listed `sort`. "
-        "Requires marketing-team-member authentication."
+        "Requires authentication."
     ),
     responses=_ERROR_RESPONSES,
 )
 def list_activities(
-    _user: MarketingMemberUser,
+    _user: AuthenticatedUser,
     service: Annotated[ActivityService, Depends(get_activity_service)],
     query: Annotated[ActivityListQuery, Depends(get_activity_list_query)],
 ) -> ActivityListSuccessResponse:
@@ -94,16 +100,37 @@ def list_activities(
     )
 
 
+@router.get(
+    "/activities/{activity_id}",
+    response_model=ActivityDetailSuccessResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get a marketing activity",
+    description="Returns one active activity by id. Requires marketing-team-member auth.",
+    responses=_ERROR_RESPONSES,
+)
+def get_activity(
+    activity_id: uuid.UUID,
+    _user: MarketingMemberUser,
+    service: Annotated[ActivityService, Depends(get_activity_service)],
+) -> ActivityDetailSuccessResponse:
+    """Retrieve a single marketing activity."""
+    activity = service.get_activity(activity_id)
+    return ActivityDetailSuccessResponse(
+        message="Activity retrieved successfully.",
+        data=ActivityData.from_activity(activity),
+    )
+
+
 @router.post(
     "/activities",
     response_model=ActivityCreateSuccessResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Create a marketing activity",
     description=(
-        "Creates a marketing activity using either the monthly-calendar contract "
-        "(`name`, `date_range`, optional `description`) or the create-activity-popup "
-        "contract (`activity_name`, `activity_type`, `description`, `end_date`, …). "
-        "Duplicate names return 409 for calendar creates; popup creates use end-date scoped rules."
+        "Creates a marketing activity. Supports the manage-activity contract "
+        "(`activity_name`, `activity_type`, optional `notes`), monthly-calendar contract "
+        "(`name`, `date_range`), create-activity-popup (`end_date`, `description`), and "
+        "annual-calendar variants. Duplicate `activity_name` returns 409 where applicable."
     ),
     responses=_ERROR_RESPONSES,
 )
@@ -125,7 +152,11 @@ def create_activity(
     response_model=ActivityUpdateSuccessResponse,
     status_code=status.HTTP_200_OK,
     summary="Update a marketing activity",
-    description="Updates an activity by id for the monthly calendar profile menu.",
+    description=(
+        "Updates an activity by id using manage-activity fields "
+        "(`activity_name`, `activity_type`, optional `notes`) or monthly-calendar fields "
+        "(`name`, `date_range`, optional `description`)."
+    ),
     responses=_ERROR_RESPONSES,
 )
 def update_activity(
