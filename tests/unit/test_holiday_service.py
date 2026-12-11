@@ -1,8 +1,7 @@
 """Unit tests for holiday service."""
 
-from datetime import date
-
 import uuid
+from datetime import date
 
 import pytest
 from sqlalchemy import create_engine, select

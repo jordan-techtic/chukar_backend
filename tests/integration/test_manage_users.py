@@ -35,7 +35,7 @@ def test_get_users_search(
     response = marketing_member_client.get(
         USERS_URL,
         headers=member_headers,
-        params={"search": "admin@test"},
+        params={"search": "user@test"},
     )
     assert response.status_code == 200
     assert response.json()["data"]["total_count"] >= 1

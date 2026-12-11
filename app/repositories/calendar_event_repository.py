@@ -1,9 +1,9 @@
 """Calendar event persistence queries."""
 
 import uuid
-from datetime import datetime
+from datetime import datetime, time, timedelta
 
-from sqlalchemy import Date, cast, func, or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.calendar_event import CalendarEvent
@@ -45,11 +45,14 @@ class CalendarEventRepository:
         exclude_id: uuid.UUID | None = None,
     ) -> CalendarEvent | None:
         """Return an active event with the same title on the same calendar start day."""
-        start_day = start_date.date()
+        tzinfo = start_date.tzinfo
+        day_start = datetime.combine(start_date.date(), time.min, tzinfo=tzinfo)
+        day_end = day_start + timedelta(days=1)
         stmt = select(CalendarEvent).where(
             CalendarEvent.title == title,
             CalendarEvent.is_active.is_(True),
-            cast(CalendarEvent.start_date, Date) == start_day,
+            CalendarEvent.start_date >= day_start,
+            CalendarEvent.start_date < day_end,
         )
         if exclude_id is not None:
             stmt = stmt.where(CalendarEvent.id != exclude_id)

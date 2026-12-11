@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.dependencies.auth import get_current_user, require_role
-from app.services.activity_notification_service import ActivityNotificationService
 from app.models.user import User, UserRole
 from app.repositories.activity_repository import ActivityRepository
 from app.schemas.activity import (
@@ -23,6 +22,7 @@ from app.schemas.activity import (
     ActivityUpdateSuccessResponse,
 )
 from app.schemas.common import ApiErrorResponse
+from app.services.activity_notification_service import ActivityNotificationService
 from app.services.activity_service import ActivityService
 
 router = APIRouter(

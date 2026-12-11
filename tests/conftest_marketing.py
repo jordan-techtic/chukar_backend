@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.clients.klaviyo_client import AudienceBreakdownMetrics, EmailPerformanceMetrics
 from app.core.security import create_access_token, hash_password
 from app.db.base import Base
 from app.db.session import get_db, get_engine
@@ -11,6 +12,40 @@ from app.main import create_app
 from app.models.user import User, UserRole
 
 _PASSWORD = "Str0ng!Pass"
+
+
+@pytest.fixture(autouse=True)
+def _mock_third_party_services(mocker) -> None:
+    """Prevent real HTTP calls to SendGrid and Klaviyo during integration tests."""
+    mocker.patch(
+        "app.clients.sendgrid_client.SendGridClient.send_user_invite_email",
+        return_value=None,
+    )
+    mocker.patch(
+        "app.clients.sendgrid_client.SendGridClient.send_activity_email_notification",
+        return_value=None,
+    )
+    mocker.patch(
+        "app.services.activity_notification_service.ActivityNotificationService.notify_activity_created",
+        return_value=None,
+    )
+    mocker.patch(
+        "app.clients.klaviyo_client.KlaviyoClient.fetch_email_performance",
+        return_value=EmailPerformanceMetrics(
+            opens=120,
+            clicks=45,
+            conversions=8,
+            revenue="4500.00",
+        ),
+    )
+    mocker.patch(
+        "app.clients.klaviyo_client.KlaviyoClient.fetch_audience_breakdown",
+        return_value=AudienceBreakdownMetrics(
+            total_recipients=1000,
+            bounced=12,
+            unsubscribed=5,
+        ),
+    )
 
 
 @pytest.fixture
