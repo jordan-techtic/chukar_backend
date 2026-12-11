@@ -1,7 +1,7 @@
 """Marketing Team Member unified calendar and notes routes."""
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, status
 from fastapi.exceptions import RequestValidationError
@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.dependencies.auth import require_role
 from app.models.user import User, UserRole
+from app.repositories.activity_repository import ActivityRepository
 from app.repositories.calendar_note_repository import CalendarNoteRepository
 from app.repositories.marketing_calendar_repository import MarketingCalendarRepository
 from app.repositories.user_repository import UserRepository
@@ -23,9 +24,10 @@ from app.schemas.calendar_note import (
 )
 from app.schemas.common import ApiErrorResponse
 from app.schemas.marketing_calendar import (
+    CalendarCombinedSuccessResponse,
     CalendarListData,
     CalendarListQuery,
-    CalendarListSuccessResponse,
+    HistoricalCalendarListData,
 )
 from app.services.calendar_note_service import CalendarNoteService
 from app.services.marketing_calendar_service import MarketingCalendarService
@@ -55,18 +57,29 @@ def get_note_service(db: Annotated[Session, Depends(get_db)]) -> CalendarNoteSer
 
 def get_calendar_service(db: Annotated[Session, Depends(get_db)]) -> MarketingCalendarService:
     """Provide unified calendar feed service."""
-    return MarketingCalendarService(MarketingCalendarRepository(db))
+    return MarketingCalendarService(
+        MarketingCalendarRepository(db),
+        ActivityRepository(db),
+    )
 
 
 def get_calendar_list_query(
+    view: Literal["feed", "historical"] = Query(
+        default="feed",
+        description=(
+            "Response shape: `feed` for events/notes (default) or `historical` for "
+            "week-calendar activities with financial metrics."
+        ),
+        examples=["feed"],
+    ),
     search: str | None = Query(default=None, description="Search calendar titles and text."),
     start_date: str | None = Query(
         default=None,
-        description="Filter range start (ISO 8601 datetime).",
+        description="Filter range start (YYYY-MM-DD or ISO 8601 datetime).",
     ),
     end_date: str | None = Query(
         default=None,
-        description="Filter range end (ISO 8601 datetime).",
+        description="Filter range end (YYYY-MM-DD or ISO 8601 datetime).",
     ),
     page: int = Query(1, ge=1, description="Page number (1-based)."),
     limit: int = Query(20, ge=1, le=100, description="Page size (max 100)."),
@@ -74,6 +87,7 @@ def get_calendar_list_query(
     """Parse calendar list query parameters."""
     try:
         return CalendarListQuery(
+            view=view,
             search=search,
             start_date=start_date,
             end_date=end_date,
@@ -86,12 +100,15 @@ def get_calendar_list_query(
 
 @router.get(
     "/calendar",
-    response_model=CalendarListSuccessResponse,
+    response_model=CalendarCombinedSuccessResponse,
     status_code=status.HTTP_200_OK,
-    summary="List unified calendar feed",
+    summary="List calendar feed or historical activities",
     description=(
-        "Returns a paginated feed of active calendar events and notes. "
-        "Supports `search`, `start_date`, `end_date`, `page`, and `limit`."
+        "Default `view=feed` returns a paginated feed of active calendar events and notes "
+        "with optional `search`, `start_date`, and `end_date`. "
+        "`view=historical` returns paginated marketing activities for the week-calendar "
+        "historical screen, each with `name`, `date`, and `financial_metric` (Klaviyo "
+        "revenue by campaign code). Requires the `marketing-team-member` role."
     ),
     responses=_ERROR_RESPONSES,
 )
@@ -99,11 +116,24 @@ def list_calendar(
     _user: MarketingMemberUser,
     service: Annotated[MarketingCalendarService, Depends(get_calendar_service)],
     query: Annotated[CalendarListQuery, Depends(get_calendar_list_query)],
-) -> CalendarListSuccessResponse:
-    """List calendar events and notes for the marketing UI."""
+) -> CalendarCombinedSuccessResponse:
+    """List calendar data for feed or historical week-calendar views."""
+    if query.view == "historical":
+        rows, total = service.list_historical_activities(query)
+        data = HistoricalCalendarListData.from_page(
+            rows,
+            total=total,
+            page=query.page,
+            limit=query.limit,
+        )
+        return CalendarCombinedSuccessResponse(
+            message="Historical calendar activities retrieved successfully.",
+            data=data,
+        )
+
     rows, total = service.list_calendar(query)
     data = CalendarListData.from_page(rows, total=total, page=query.page, limit=query.limit)
-    return CalendarListSuccessResponse(
+    return CalendarCombinedSuccessResponse(
         message="Calendar retrieved successfully.",
         data=data,
     )
