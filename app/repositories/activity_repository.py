@@ -48,6 +48,38 @@ class ActivityRepository:
             stmt = stmt.where(Activity.id != exclude_id)
         return self._db.scalars(stmt).first()
 
+    def get_by_campaign_code(
+        self,
+        campaign_code: str,
+        *,
+        exclude_id: uuid.UUID | None = None,
+    ) -> Activity | None:
+        """Load an active activity by unique campaign code."""
+        stmt = select(Activity).where(
+            Activity.campaign_code == campaign_code,
+            Activity.is_active.is_(True),
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(Activity.id != exclude_id)
+        return self._db.scalars(stmt).first()
+
+    def get_by_title_on_date(
+        self,
+        title: str,
+        on_date: date,
+        *,
+        exclude_id: uuid.UUID | None = None,
+    ) -> Activity | None:
+        """Return an active activity with the same event title on the same calendar day."""
+        stmt = select(Activity).where(
+            Activity.is_active.is_(True),
+            Activity.event_title == title,
+            Activity.end_date == on_date,
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(Activity.id != exclude_id)
+        return self._db.scalars(stmt).first()
+
     def create(self, activity: Activity) -> Activity:
         """Persist a new activity."""
         self._db.add(activity)
@@ -92,6 +124,7 @@ class ActivityRepository:
                     Activity.event_title.ilike(term),
                     Activity.date_range.ilike(term),
                     Activity.description.ilike(term),
+                    Activity.campaign_code.ilike(term),
                 )
             )
 

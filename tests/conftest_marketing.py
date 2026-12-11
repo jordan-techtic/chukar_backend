@@ -52,6 +52,7 @@ def admin_user(marketing_session: Session) -> User:
         last_name="User",
         hashed_password=hash_password("TestAdmin123!"),
         role=UserRole.MARKETING_TEAM_MEMBER.value,
+        management_role="Admin",
         is_active=True,
     )
 
@@ -66,6 +67,7 @@ def regular_user(marketing_session: Session) -> User:
         last_name="User",
         hashed_password=hash_password(_PASSWORD),
         role=UserRole.MARKETING_TEAM_MEMBER.value,
+        management_role="User",
         is_active=True,
     )
 
@@ -80,6 +82,7 @@ def viewer_user(marketing_session: Session) -> User:
         last_name="User",
         hashed_password=hash_password("TestViewer123!"),
         role=UserRole.OTHER.value,
+        management_role="User",
         is_active=True,
     )
 

@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO", validation_alias="LOG_LEVEL")
     rate_limit_per_minute: int = Field(default=60, validation_alias="RATE_LIMIT_PER_MINUTE")
     environment: str = Field(default="development", validation_alias="ENVIRONMENT")
+    klaviyo_api_key: str | None = Field(default=None, validation_alias="KLAVIYO_API_KEY")
+    sendgrid_api_key: str | None = Field(default=None, validation_alias="SENDGRID_API_KEY")
 
     @field_validator("cors_origins", mode="before")
     @classmethod

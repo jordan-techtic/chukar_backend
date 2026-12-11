@@ -1,7 +1,8 @@
 """Week calendar event API schemas."""
 
 from datetime import datetime
-from typing import Self
+from decimal import Decimal
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -9,6 +10,10 @@ from app.models.calendar_event import CalendarEvent
 from app.schemas.common import ApiSuccessResponse
 from app.schemas.pagination import PageMeta
 from app.utils.datetime_parse import format_iso_datetime, parse_iso_datetime
+
+ALLOWED_EVENT_SORT_FIELDS: frozenset[str] = frozenset(
+    {"start_date", "title", "created_at", "end_date"},
+)
 
 
 class EventCreateRequest(BaseModel):
@@ -48,11 +53,24 @@ class EventCreateRequest(BaseModel):
     )
     description: str | None = Field(
         default=None,
-        description="Optional event description.",
+        max_length=1000,
+        description="Optional event description (max 1000 characters).",
         examples=["Annual hot air balloon festival"],
     )
+    campaign_code: str | None = Field(
+        default=None,
+        max_length=50,
+        description="Optional marketing campaign code.",
+        examples=["C3-M9-Y26"],
+    )
+    cost: Decimal | None = Field(
+        default=None,
+        gt=0,
+        description="Optional positive event cost.",
+        examples=["1250.50"],
+    )
 
-    @field_validator("title", mode="before")
+    @field_validator("title", "campaign_code", mode="before")
     @classmethod
     def strip_title(cls, value: object) -> object:
         """Trim title."""
@@ -96,10 +114,21 @@ class EventUpdateRequest(BaseModel):
     )
     description: str | None = Field(
         default=None,
-        description="Updated optional description.",
+        max_length=1000,
+        description="Updated optional description (max 1000 characters).",
+    )
+    campaign_code: str | None = Field(
+        default=None,
+        max_length=50,
+        description="Updated optional campaign code.",
+    )
+    cost: Decimal | None = Field(
+        default=None,
+        gt=0,
+        description="Updated optional positive cost.",
     )
 
-    @field_validator("title", mode="before")
+    @field_validator("title", "campaign_code", mode="before")
     @classmethod
     def strip_title(cls, value: object) -> object:
         """Trim title when provided."""
@@ -141,8 +170,16 @@ class EventListQuery(BaseModel):
         description="Filter events overlapping this range end (ISO 8601 datetime).",
         examples=["2023-09-07T23:59:59Z"],
     )
+    search: str | None = Field(
+        default=None,
+        description="Search event title, description, or campaign code.",
+    )
     page: int = Field(default=1, ge=1, description="Page number (1-based).")
     limit: int = Field(default=20, ge=1, le=100, description="Page size (max 100).")
+    sort: Literal["start_date", "title", "created_at", "end_date"] = Field(
+        default="start_date",
+        description="Allow-listed sort field.",
+    )
 
     @property
     def offset(self) -> int:
@@ -187,12 +224,25 @@ class EventData(BaseModel):
     start_date: str = Field(..., description="Start datetime in ISO 8601 UTC.")
     end_date: str = Field(..., description="End datetime in ISO 8601 UTC.")
     description: str | None = Field(default=None, description="Optional description.")
+    campaign_code: str | None = Field(
+        default=None,
+        description="Marketing campaign code when set.",
+        examples=["C3-M9-Y26"],
+    )
+    cost: float | None = Field(
+        default=None,
+        description="Optional event cost.",
+        examples=[1250.5],
+    )
     link: str | None = Field(default=None, description="Optional deep link for the event.")
     profile: str | None = Field(default=None, description="Optional profile label for UI.")
 
     @classmethod
     def from_event(cls, event: CalendarEvent) -> Self:
         """Map ORM entity to response DTO."""
+        cost_value: float | None = None
+        if event.cost is not None:
+            cost_value = float(event.cost)
         return cls(
             id=str(event.id),
             title=event.title,
@@ -200,6 +250,8 @@ class EventData(BaseModel):
             start_date=format_iso_datetime(event.start_date),
             end_date=format_iso_datetime(event.end_date),
             description=event.description,
+            campaign_code=event.campaign_code,
+            cost=cost_value,
             link=None,
             profile=None,
         )
@@ -246,23 +298,16 @@ class EventListData(BaseModel):
         )
 
 
-class EventMutationData(BaseModel):
-    """Create/update response payload."""
-
-    id: str = Field(..., description="Event UUID.")
-
-    @classmethod
-    def from_event(cls, event: CalendarEvent) -> Self:
-        """Return mutation payload with event id."""
-        return cls(id=str(event.id))
-
-
-class EventCreateSuccessResponse(ApiSuccessResponse[EventMutationData]):
+class EventCreateSuccessResponse(ApiSuccessResponse[EventData]):
     """201 response for event creation."""
 
 
-class EventUpdateSuccessResponse(ApiSuccessResponse[EventMutationData]):
+class EventUpdateSuccessResponse(ApiSuccessResponse[EventData]):
     """200 response for event update."""
+
+
+class EventDetailSuccessResponse(ApiSuccessResponse[EventData]):
+    """200 response for a single event."""
 
 
 class EventListSuccessResponse(ApiSuccessResponse[EventListData]):

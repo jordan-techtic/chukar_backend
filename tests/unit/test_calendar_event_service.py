@@ -58,8 +58,8 @@ def test_create_event_duplicate_title(event_service: tuple[CalendarEventService,
     session.add(
         CalendarEvent(
             title="Budget Reallocation",
-            start_date=datetime(2023, 9, 2, tzinfo=UTC),
-            end_date=datetime(2023, 9, 2, 12, 0, tzinfo=UTC),
+            start_date=datetime(2023, 9, 1, tzinfo=UTC),
+            end_date=datetime(2023, 9, 1, 12, 0, tzinfo=UTC),
             description=None,
             is_active=True,
         )

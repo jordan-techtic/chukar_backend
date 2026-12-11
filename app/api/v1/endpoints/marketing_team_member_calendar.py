@@ -13,6 +13,7 @@ from app.dependencies.auth import require_role
 from app.models.user import User, UserRole
 from app.repositories.calendar_note_repository import CalendarNoteRepository
 from app.repositories.marketing_calendar_repository import MarketingCalendarRepository
+from app.repositories.user_repository import UserRepository
 from app.schemas.calendar_note import (
     CalendarNoteCreateRequest,
     CalendarNoteCreateSuccessResponse,
@@ -49,7 +50,7 @@ _ERROR_RESPONSES: dict[int, dict] = {
 
 def get_note_service(db: Annotated[Session, Depends(get_db)]) -> CalendarNoteService:
     """Provide a calendar note service."""
-    return CalendarNoteService(CalendarNoteRepository(db))
+    return CalendarNoteService(CalendarNoteRepository(db), UserRepository(db))
 
 
 def get_calendar_service(db: Annotated[Session, Depends(get_db)]) -> MarketingCalendarService:

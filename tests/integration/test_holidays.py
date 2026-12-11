@@ -46,7 +46,7 @@ def test_post_holiday_422_invalid_name(
     )
     assert response.status_code == 422
 
-    long_name = "x" * 121
+    long_name = "x" * 101
     response_long = marketing_member_client.post(
         HOLIDAYS_URL,
         headers=member_headers,
@@ -130,3 +130,104 @@ def test_holidays_403_wrong_role(
     headers = {"Authorization": f"Bearer {create_access_token(str(other_user.id))}"}
     response = marketing_member_client.get(HOLIDAYS_URL, headers=headers)
     assert response.status_code == 403
+
+
+def test_put_holiday_200(
+    marketing_member_client: TestClient,
+    member_headers: dict[str, str],
+) -> None:
+    """PUT updates holiday fields."""
+    created = marketing_member_client.post(
+        HOLIDAYS_URL,
+        headers=member_headers,
+        json={
+            "holiday_name": "Labor Day",
+            "start_date": "2026-09-07",
+            "end_date": "2026-09-07",
+        },
+    )
+    holiday_id = created.json()["data"]["id"]
+    response = marketing_member_client.put(
+        f"{HOLIDAYS_URL}/{holiday_id}",
+        headers=member_headers,
+        json={
+            "holiday_name": "Labor Day Observance",
+            "start_date": "2026-09-06",
+            "end_date": "2026-09-07",
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["holiday_name"] == "Labor Day Observance"
+    assert data["status"] == "active"
+    assert data["start_date"] == "2026-09-06"
+
+
+def test_put_holiday_404(
+    marketing_member_client: TestClient,
+    member_headers: dict[str, str],
+) -> None:
+    """PUT unknown id returns 404."""
+    response = marketing_member_client.put(
+        f"{HOLIDAYS_URL}/{uuid.uuid4()}",
+        headers=member_headers,
+        json={"holiday_name": "Missing"},
+    )
+    assert response.status_code == 404
+    assert response.json()["error"]["code"] == "HOLIDAY_NOT_FOUND"
+
+
+def test_put_holiday_409_duplicate_name(
+    marketing_member_client: TestClient,
+    member_headers: dict[str, str],
+) -> None:
+    """PUT rename to existing holiday name returns 409."""
+    marketing_member_client.post(
+        HOLIDAYS_URL,
+        headers=member_headers,
+        json={
+            "holiday_name": "New Year's Day",
+            "start_date": "2026-01-01",
+            "end_date": "2026-01-01",
+        },
+    )
+    second = marketing_member_client.post(
+        HOLIDAYS_URL,
+        headers=member_headers,
+        json={
+            "holiday_name": "Independence Day",
+            "start_date": "2026-07-04",
+            "end_date": "2026-07-04",
+        },
+    )
+    holiday_id = second.json()["data"]["id"]
+    response = marketing_member_client.put(
+        f"{HOLIDAYS_URL}/{holiday_id}",
+        headers=member_headers,
+        json={"holiday_name": "New Year's Day"},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "HOLIDAY_NAME_EXISTS"
+
+
+def test_put_holiday_401(marketing_member_client: TestClient) -> None:
+    """Unauthenticated PUT returns 401."""
+    response = marketing_member_client.put(
+        f"{HOLIDAYS_URL}/{uuid.uuid4()}",
+        json={"holiday_name": "Test"},
+    )
+    assert response.status_code == 401
+
+
+def test_post_holiday_422_missing_fields(
+    marketing_member_client: TestClient,
+    member_headers: dict[str, str],
+) -> None:
+    """Missing required create fields returns 422."""
+    response = marketing_member_client.post(
+        HOLIDAYS_URL,
+        headers=member_headers,
+        json={"holiday_name": "Incomplete"},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"

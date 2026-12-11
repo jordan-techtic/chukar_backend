@@ -18,6 +18,8 @@ from app.schemas.holiday import (
     HolidayDetailSuccessResponse,
     HolidayListData,
     HolidayListSuccessResponse,
+    HolidayUpdateRequest,
+    HolidayUpdateSuccessResponse,
 )
 from app.schemas.pagination import PaginationParams
 from app.services.holiday_service import HolidayService
@@ -122,5 +124,31 @@ def get_holiday(
     holiday = service.get_holiday(holiday_id)
     return HolidayDetailSuccessResponse(
         message="Holiday retrieved successfully.",
+        data=HolidayData.from_holiday(holiday),
+    )
+
+
+@router.put(
+    "/holidays/{holiday_id}",
+    response_model=HolidayUpdateSuccessResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Update a company holiday",
+    description=(
+        "Updates an existing holiday's name and/or date range. "
+        "Duplicate names return 409. Unknown ids return 404. "
+        "Requires marketing-team-member authentication."
+    ),
+    responses=_ERROR_RESPONSES,
+)
+def update_holiday(
+    holiday_id: uuid.UUID,
+    body: HolidayUpdateRequest,
+    _user: MarketingMemberUser,
+    service: Annotated[HolidayService, Depends(get_holiday_service)],
+) -> HolidayUpdateSuccessResponse:
+    """Update holiday details."""
+    holiday = service.update_holiday(holiday_id, body)
+    return HolidayUpdateSuccessResponse(
+        message="Holiday updated successfully.",
         data=HolidayData.from_holiday(holiday),
     )

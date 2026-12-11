@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.calendar_note import CalendarNote
@@ -55,3 +55,34 @@ class CalendarNoteRepository:
         note.is_active = False
         self._db.add(note)
         self._db.commit()
+
+    def list_active(
+        self,
+        *,
+        search: str | None,
+        offset: int,
+        limit: int,
+    ) -> tuple[list[CalendarNote], int]:
+        """Return paginated active notes and total count."""
+        filters = [CalendarNote.is_active.is_(True)]
+        if search:
+            term = f"%{search.strip()}%"
+            filters.append(
+                or_(
+                    CalendarNote.title.ilike(term),
+                    CalendarNote.content.ilike(term),
+                )
+            )
+
+        count_stmt = select(func.count()).select_from(CalendarNote).where(*filters)
+        total = int(self._db.scalar(count_stmt) or 0)
+
+        stmt = (
+            select(CalendarNote)
+            .where(*filters)
+            .order_by(CalendarNote.created_at.desc(), CalendarNote.id.asc())
+            .offset(offset)
+            .limit(limit)
+        )
+        rows = list(self._db.scalars(stmt).all())
+        return rows, total

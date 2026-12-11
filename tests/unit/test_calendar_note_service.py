@@ -11,7 +11,12 @@ from app.db.base import Base
 from app.exceptions.domain import ConflictError, NotFoundError
 from app.models.calendar_note import CalendarNote
 from app.repositories.calendar_note_repository import CalendarNoteRepository
-from app.schemas.calendar_note import CalendarNoteCreateRequest, CalendarNoteUpdateRequest
+from app.schemas.calendar_note import (
+    CalendarNoteCreateRequest,
+    CalendarNoteUpdateRequest,
+    MarketingNoteCreateRequest,
+    MarketingNoteListQuery,
+)
 from app.services.calendar_note_service import CalendarNoteService
 
 
@@ -68,3 +73,33 @@ def test_update_note_not_found(note_service: tuple[CalendarNoteService, Session]
             CalendarNoteUpdateRequest(title="New"),
         )
     assert exc.value.code == "NOTE_NOT_FOUND"
+
+
+def test_list_marketing_notes(note_service: tuple[CalendarNoteService, Session]) -> None:
+    """List returns paginated marketing note DTOs."""
+    service, session = note_service
+    session.add(
+        CalendarNote(title="One", content="Body one", is_active=True),
+    )
+    session.add(
+        CalendarNote(title="Two", content="Body two", is_active=True),
+    )
+    session.commit()
+
+    rows, total = service.list_marketing_notes(MarketingNoteListQuery(page=1, limit=10))
+    assert total == 2
+    assert len(rows) == 2
+    assert rows[0].description in {"Body one", "Body two"}
+
+
+def test_create_marketing_note_maps_description(
+    note_service: tuple[CalendarNoteService, Session],
+) -> None:
+    """Marketing create maps description to stored content."""
+    service, _session = note_service
+    data = service.create_marketing_note(
+        MarketingNoteCreateRequest(title="T", description="D"),
+        created_by_id=None,
+    )
+    assert data.title == "T"
+    assert data.description == "D"

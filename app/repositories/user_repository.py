@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.user import User
@@ -28,9 +28,47 @@ class UserRepository:
         stmt = select(User.id).where(User.email == email, User.id != user_id)
         return self._db.scalars(stmt).first() is not None
 
+    def create(self, user: User) -> User:
+        """Persist a new user."""
+        self._db.add(user)
+        self._db.commit()
+        self._db.refresh(user)
+        return user
+
     def save(self, user: User) -> User:
         """Persist user changes."""
         self._db.add(user)
         self._db.commit()
         self._db.refresh(user)
         return user
+
+    def list_users(
+        self,
+        *,
+        search: str | None,
+        offset: int,
+        limit: int,
+    ) -> tuple[list[User], int]:
+        """Return paginated users with optional email/name search."""
+        filters: list = []
+        if search:
+            term = f"%{search.strip()}%"
+            filters.append(
+                or_(
+                    User.email.ilike(term),
+                    User.first_name.ilike(term),
+                    User.last_name.ilike(term),
+                )
+            )
+
+        count_stmt = select(func.count()).select_from(User)
+        if filters:
+            count_stmt = count_stmt.where(*filters)
+        total = int(self._db.scalar(count_stmt) or 0)
+
+        stmt = select(User)
+        if filters:
+            stmt = stmt.where(*filters)
+        stmt = stmt.order_by(User.email.asc(), User.id.asc()).offset(offset).limit(limit)
+        rows = list(self._db.scalars(stmt).all())
+        return rows, total
