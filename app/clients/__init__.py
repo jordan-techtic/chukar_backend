@@ -1,0 +1,1 @@
+"""Third-party API and SDK client adapters."""
