@@ -21,6 +21,16 @@ class CategoryRepository:
             return None
         return category
 
+    def list_by_ids(self, category_ids: list[uuid.UUID]) -> list[Category]:
+        """Return active categories for the given ids (may be fewer than requested)."""
+        if not category_ids:
+            return []
+        stmt = select(Category).where(
+            Category.id.in_(category_ids),
+            Category.is_active.is_(True),
+        )
+        return list(self._db.scalars(stmt).all())
+
     def get_by_name(
         self,
         category_name: str,

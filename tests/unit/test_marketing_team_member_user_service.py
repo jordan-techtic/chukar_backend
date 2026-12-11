@@ -15,6 +15,21 @@ from app.schemas.pagination import PaginationParams
 from app.services.marketing_team_member_user_service import MarketingTeamMemberUserService
 
 
+def _invite_request(**overrides: object) -> UserInviteRequest:
+    """Build a valid invite request for unit tests."""
+    data: dict[str, object] = {
+        "first_name": "Jane",
+        "last_name": "Smith",
+        "email": "new.person@company.com",
+        "phone_number": "+1 555-0100",
+        "role": "User",
+        "bio": "Team member bio.",
+        "terms_accepted": True,
+    }
+    data.update(overrides)
+    return UserInviteRequest(**data)  # type: ignore[arg-type]
+
+
 @pytest.fixture
 def user_service() -> tuple[MarketingTeamMemberUserService, Session]:
     """Service backed by in-memory SQLite."""
@@ -32,13 +47,17 @@ def user_service() -> tuple[MarketingTeamMemberUserService, Session]:
     Base.metadata.drop_all(engine)
 
 
-def test_invite_user_success(user_service: tuple[MarketingTeamMemberUserService, Session]) -> None:
-    """Valid invite creates a user."""
+def test_invite_user_success_with_profile_fields(
+    user_service: tuple[MarketingTeamMemberUserService, Session],
+) -> None:
+    """Valid invite persists profile fields."""
     service, _session = user_service
-    user = service.invite_user(
-        UserInviteRequest(email="new.person@company.com", role="User"),
-    )
+    user = service.invite_user(_invite_request())
     assert user.email == "new.person@company.com"
+    assert user.first_name == "Jane"
+    assert user.last_name == "Smith"
+    assert user.phone_number == "+1 555-0100"
+    assert user.bio == "Team member bio."
     assert user.management_role == "User"
 
 
@@ -59,9 +78,7 @@ def test_invite_user_duplicate(user_service: tuple[MarketingTeamMemberUserServic
     session.commit()
 
     with pytest.raises(ConflictError) as exc:
-        service.invite_user(
-            UserInviteRequest(email="exists@company.com", role="Admin"),
-        )
+        service.invite_user(_invite_request(email="exists@company.com", role="Admin"))
     assert exc.value.code == "EMAIL_ALREADY_EXISTS"
 
 

@@ -1,10 +1,26 @@
-"""Integration tests for manage-users APIs."""
+"""Integration tests for manage-users APIs (CF-325 invite-user)."""
 
 from fastapi.testclient import TestClient
 
 from app.core.security import create_access_token
 
 USERS_URL = "/api/v1/marketing-team-member/users"
+INVITE_URL = "/api/v1/marketing-team-member/invite"
+
+
+def _invite_payload(**overrides: object) -> dict[str, object]:
+    """Build a valid invite request body."""
+    body: dict[str, object] = {
+        "first_name": "John",
+        "last_name": "Doe",
+        "email": "john.doe@example.com",
+        "phone_number": "1234567890",
+        "role": "Admin",
+        "bio": "A brief bio about John.",
+        "terms_accepted": True,
+    }
+    body.update(overrides)
+    return body
 
 
 def test_get_users_200(
@@ -52,72 +68,125 @@ def test_get_users_422_invalid_limit(
     )
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert "detail" in response.json()
 
 
 def test_get_users_401(marketing_member_client: TestClient) -> None:
     """Unauthenticated GET returns 401."""
-    assert marketing_member_client.get(USERS_URL).status_code == 401
+    response = marketing_member_client.get(USERS_URL)
+    assert response.status_code == 401
+    assert "detail" in response.json()
 
 
-def test_post_invite_user_201(
+def test_get_users_403_wrong_role(
+    marketing_member_client: TestClient,
+    other_user,
+) -> None:
+    """Non-marketing role receives 403 on user list."""
+    headers = {"Authorization": f"Bearer {create_access_token(str(other_user.id))}"}
+    response = marketing_member_client.get(USERS_URL, headers=headers)
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "FORBIDDEN"
+    assert "detail" in response.json()
+
+
+def test_post_invite_201_full_payload(
     marketing_member_client: TestClient,
     member_headers: dict[str, str],
 ) -> None:
-    """POST invite creates user with 201."""
+    """POST /invite creates user with 201 and full profile fields."""
     response = marketing_member_client.post(
-        USERS_URL,
+        INVITE_URL,
         headers=member_headers,
-        json={"email": "john.doe@company.com", "role": "Admin"},
+        json=_invite_payload(email="john.doe@company.com"),
     )
     assert response.status_code == 201
-    data = response.json()["data"]
+    body = response.json()
+    data = body["data"]
+    assert body["success"] is True
     assert data["email"] == "john.doe@company.com"
+    assert data["first_name"] == "John"
+    assert data["last_name"] == "Doe"
+    assert data["phone_number"] == "1234567890"
+    assert data["bio"] == "A brief bio about John."
     assert data["role"] == "Admin"
     assert data["roles"] == ["Admin"]
+    assert data["created_at"]
+    assert data["updated_at"]
 
 
-def test_post_invite_user_409_duplicate(
+def test_post_invite_409_duplicate(
     marketing_member_client: TestClient,
     member_headers: dict[str, str],
     regular_user,
 ) -> None:
     """Duplicate email returns 409."""
     response = marketing_member_client.post(
-        USERS_URL,
+        INVITE_URL,
         headers=member_headers,
-        json={"email": regular_user.email, "role": "User"},
+        json=_invite_payload(email=regular_user.email, role="User"),
     )
     assert response.status_code == 409
-    assert response.json()["error"]["code"] == "EMAIL_ALREADY_EXISTS"
+    body = response.json()
+    assert body["error"]["code"] == "EMAIL_ALREADY_EXISTS"
+    assert "detail" in body
 
 
-def test_post_invite_user_422_invalid_email(
+def test_post_invite_422_missing_first_name(
+    marketing_member_client: TestClient,
+    member_headers: dict[str, str],
+) -> None:
+    """Missing first_name returns 422."""
+    payload = _invite_payload()
+    del payload["first_name"]
+    response = marketing_member_client.post(INVITE_URL, headers=member_headers, json=payload)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_post_invite_422_invalid_email(
     marketing_member_client: TestClient,
     member_headers: dict[str, str],
 ) -> None:
     """Invalid email returns 422."""
     response = marketing_member_client.post(
-        USERS_URL,
+        INVITE_URL,
         headers=member_headers,
-        json={"email": "not-an-email", "role": "User"},
+        json=_invite_payload(email="not-an-email"),
     )
     assert response.status_code == 422
+    assert "detail" in response.json()
 
 
-def test_post_invite_user_401(marketing_member_client: TestClient) -> None:
-    """Unauthenticated POST returns 401."""
+def test_post_invite_422_terms_not_accepted(
+    marketing_member_client: TestClient,
+    member_headers: dict[str, str],
+) -> None:
+    """terms_accepted false returns 422."""
     response = marketing_member_client.post(
-        USERS_URL,
-        json={"email": "x@y.com", "role": "User"},
+        INVITE_URL,
+        headers=member_headers,
+        json=_invite_payload(terms_accepted=False),
     )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_post_invite_401(marketing_member_client: TestClient) -> None:
+    """Unauthenticated POST returns 401."""
+    response = marketing_member_client.post(INVITE_URL, json=_invite_payload())
     assert response.status_code == 401
 
 
-def test_get_users_200_viewer(
+def test_post_invite_403_wrong_role(
     marketing_member_client: TestClient,
     other_user,
 ) -> None:
-    """Authenticated non-marketing user can list users."""
+    """Non-marketing role receives 403 on invite."""
     headers = {"Authorization": f"Bearer {create_access_token(str(other_user.id))}"}
-    response = marketing_member_client.get(USERS_URL, headers=headers)
-    assert response.status_code == 200
+    response = marketing_member_client.post(
+        INVITE_URL,
+        headers=headers,
+        json=_invite_payload(email="other.invite@test.com"),
+    )
+    assert response.status_code == 403

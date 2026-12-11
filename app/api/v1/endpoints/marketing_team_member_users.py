@@ -6,18 +6,20 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.dependencies.auth import get_current_user
-from app.models.user import User
+from app.dependencies.auth import require_role
+from app.models.user import User, UserRole
+from app.repositories.audit_log_repository import AuditLogRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.common import ApiErrorResponse
 from app.schemas.marketing_team_member_user import (
-    ManagedUserData,
+    InvitedUserData,
     ManagedUserListData,
     ManagedUserListSuccessResponse,
     UserInviteRequest,
     UserInviteSuccessResponse,
 )
 from app.schemas.pagination import PaginationParams
+from app.services.audit_log_service import AuditLogService
 from app.services.marketing_team_member_user_service import MarketingTeamMemberUserService
 
 router = APIRouter(
@@ -25,11 +27,12 @@ router = APIRouter(
     tags=["Marketing Team Member Users"],
 )
 
-AuthenticatedUser = Annotated[User, Depends(get_current_user)]
+MarketingMemberUser = Annotated[User, Depends(require_role(UserRole.MARKETING_TEAM_MEMBER))]
 
 _ERROR_RESPONSES: dict[int, dict] = {
     400: {"model": ApiErrorResponse, "description": "Invalid request parameters."},
     401: {"model": ApiErrorResponse, "description": "Missing or invalid credentials."},
+    403: {"model": ApiErrorResponse, "description": "Forbidden for non marketing-team-member."},
     409: {"model": ApiErrorResponse, "description": "Duplicate email address."},
     422: {"model": ApiErrorResponse, "description": "Request validation failed."},
     500: {"model": ApiErrorResponse, "description": "Unexpected server error."},
@@ -40,7 +43,11 @@ def get_user_management_service(
     db: Annotated[Session, Depends(get_db)],
 ) -> MarketingTeamMemberUserService:
     """Provide manage-users service for the request."""
-    return MarketingTeamMemberUserService(UserRepository(db))
+    user_repo = UserRepository(db)
+    return MarketingTeamMemberUserService(
+        user_repo,
+        audit_log_service=AuditLogService(AuditLogRepository(db), user_repo),
+    )
 
 
 def get_pagination(
@@ -58,12 +65,13 @@ def get_pagination(
     summary="List users",
     description=(
         "Returns a paginated list of users with email, role, status, and last active "
-        "timestamp. Supports optional `search` on email or name. Requires authentication."
+        "timestamp. Supports optional `search` on email or name. "
+        "Requires the `marketing-team-member` role."
     ),
     responses=_ERROR_RESPONSES,
 )
 def list_users(
-    _user: AuthenticatedUser,
+    _user: MarketingMemberUser,
     service: Annotated[MarketingTeamMemberUserService, Depends(get_user_management_service)],
     pagination: Annotated[PaginationParams, Depends(get_pagination)],
     search: str | None = Query(
@@ -72,7 +80,7 @@ def list_users(
         examples=["john.doe@company.com"],
     ),
 ) -> ManagedUserListSuccessResponse:
-    """List users for the manage-users screen."""
+    """List users for the invite-user modal."""
     rows, total = service.list_users(search=search, pagination=pagination)
     data = ManagedUserListData.from_page(
         rows,
@@ -87,24 +95,27 @@ def list_users(
 
 
 @router.post(
-    "/users",
+    "/invite",
     response_model=UserInviteSuccessResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Invite a user",
     description=(
-        "Invites a new user by email with an Admin or User management role. "
-        "Duplicate emails return 409. Requires authentication."
+        "Invites a new team member with first name, last name, email, optional phone "
+        "number, role, and bio. `terms_accepted` must be true. Duplicate emails return "
+        "409. Figma fields `unrecognized_field` and `unrecognized_fields` are accepted "
+        "and ignored. Requires the `marketing-team-member` role. Invitation email is "
+        "sent via SendGrid when configured."
     ),
     responses=_ERROR_RESPONSES,
 )
 def invite_user(
     body: UserInviteRequest,
-    _user: AuthenticatedUser,
+    user: MarketingMemberUser,
     service: Annotated[MarketingTeamMemberUserService, Depends(get_user_management_service)],
 ) -> UserInviteSuccessResponse:
-    """Invite a new user by email."""
-    user = service.invite_user(body)
+    """Invite a new user for the Marketing Team Member module."""
+    created = service.invite_user(body, actor_user_id=user.id)
     return UserInviteSuccessResponse(
         message="User invited successfully.",
-        data=ManagedUserData.from_user(user),
+        data=InvitedUserData.from_user(created),
     )

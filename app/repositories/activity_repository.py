@@ -145,6 +145,63 @@ class ActivityRepository:
         rows = list(self._db.scalars(stmt).all())
         return rows, total
 
+    def list_historical(
+        self,
+        *,
+        range_start: date | None,
+        range_end: date | None,
+        offset: int,
+        limit: int,
+    ) -> tuple[list[Activity], int]:
+        """Return paginated active activities filtered by calendar date (end_date)."""
+        filters = [Activity.is_active.is_(True)]
+        if range_start is not None:
+            filters.append(Activity.end_date >= range_start)
+        if range_end is not None:
+            filters.append(Activity.end_date <= range_end)
+
+        count_stmt = select(func.count()).select_from(Activity).where(*filters)
+        total = int(self._db.scalar(count_stmt) or 0)
+
+        stmt = (
+            select(Activity)
+            .where(*filters)
+            .order_by(Activity.end_date.desc(), Activity.id.asc())
+            .offset(offset)
+            .limit(limit)
+        )
+        rows = list(self._db.scalars(stmt).all())
+        return rows, total
+
+    def list_by_activity_type_names(
+        self,
+        *,
+        activity_type_names: frozenset[str],
+        offset: int,
+        limit: int,
+    ) -> tuple[list[Activity], int]:
+        """Return paginated active activities matching any of the given type names."""
+        if not activity_type_names:
+            return [], 0
+
+        filters = [
+            Activity.is_active.is_(True),
+            Activity.activity_type.in_(activity_type_names),
+        ]
+
+        count_stmt = select(func.count()).select_from(Activity).where(*filters)
+        total = int(self._db.scalar(count_stmt) or 0)
+
+        stmt = (
+            select(Activity)
+            .where(*filters)
+            .order_by(Activity.end_date.desc(), Activity.id.asc())
+            .offset(offset)
+            .limit(limit)
+        )
+        rows = list(self._db.scalars(stmt).all())
+        return rows, total
+
     @staticmethod
     def _sort_column(sort_field: str):
         """Map allow-listed sort keys to ORM columns."""

@@ -10,6 +10,8 @@ from app.db.session import get_db
 from app.dependencies.auth import get_current_user, require_role
 from app.models.user import User, UserRole
 from app.repositories.activity_repository import ActivityRepository
+from app.repositories.audit_log_repository import AuditLogRepository
+from app.repositories.user_repository import UserRepository
 from app.schemas.activity import (
     ActivityCreateRequest,
     ActivityCreateSuccessResponse,
@@ -24,6 +26,7 @@ from app.schemas.activity import (
 from app.schemas.common import ApiErrorResponse
 from app.services.activity_notification_service import ActivityNotificationService
 from app.services.activity_service import ActivityService
+from app.services.audit_log_service import AuditLogService
 
 router = APIRouter(
     prefix="/marketing-team-member",
@@ -55,6 +58,7 @@ def get_activity_service(db: Annotated[Session, Depends(get_db)]) -> ActivitySer
     return ActivityService(
         ActivityRepository(db),
         ActivityNotificationService(),
+        AuditLogService(AuditLogRepository(db), UserRepository(db)),
     )
 
 
@@ -162,11 +166,11 @@ def create_activity(
 def update_activity(
     activity_id: uuid.UUID,
     body: ActivityUpdateRequest,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[ActivityService, Depends(get_activity_service)],
 ) -> ActivityUpdateSuccessResponse:
     """Update an existing activity."""
-    activity = service.update_activity(activity_id, body)
+    activity = service.update_activity(activity_id, body, actor_user_id=user.id)
     return ActivityUpdateSuccessResponse(
         message="Activity updated successfully.",
         data=ActivityData.from_activity(activity),
@@ -182,8 +186,8 @@ def update_activity(
 )
 def delete_activity(
     activity_id: uuid.UUID,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[ActivityService, Depends(get_activity_service)],
 ) -> None:
     """Delete a marketing activity."""
-    service.delete_activity(activity_id)
+    service.delete_activity(activity_id, actor_user_id=user.id)
