@@ -5,8 +5,8 @@ from fastapi import APIRouter
 from app.api.v1.endpoints import (
     health,
     marketing_team_member_activities,
-    marketing_team_member_audit_logs,
     marketing_team_member_activity_types,
+    marketing_team_member_audit_logs,
     marketing_team_member_calendar,
     marketing_team_member_categories,
     marketing_team_member_events,

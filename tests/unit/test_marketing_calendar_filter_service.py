@@ -7,6 +7,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core.security import hash_password
 from app.db.base import Base
 from app.exceptions.domain import BadRequestError, ConflictError
 from app.models.activity_type import ActivityType
@@ -20,7 +21,6 @@ from app.repositories.marketing_calendar_filter_repository import (
 )
 from app.schemas.marketing_calendar_filter import CalendarFilterApplyRequest
 from app.services.marketing_calendar_filter_service import MarketingCalendarFilterService
-from app.core.security import hash_password
 
 
 @pytest.fixture

@@ -2,8 +2,8 @@
 
 from app.db.base import Base
 from app.models.activity import Activity
-from app.models.audit_log import AuditLog
 from app.models.activity_type import ActivityType
+from app.models.audit_log import AuditLog
 from app.models.calendar_event import CalendarEvent
 from app.models.calendar_note import CalendarNote
 from app.models.category import Category

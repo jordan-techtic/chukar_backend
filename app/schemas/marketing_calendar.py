@@ -1,7 +1,7 @@
 """Unified marketing calendar feed schemas."""
 
 from datetime import UTC, date, datetime, time
-from typing import Annotated, Literal, Self, Union
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -263,7 +263,7 @@ class CalendarListData(BaseModel):
 
 
 CalendarResponseData = Annotated[
-    Union[CalendarListData, HistoricalCalendarListData],
+    CalendarListData | HistoricalCalendarListData,
     Field(discriminator="view"),
 ]
 

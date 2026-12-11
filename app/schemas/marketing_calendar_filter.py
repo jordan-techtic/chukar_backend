@@ -9,6 +9,7 @@ from app.schemas.activity import ActivityListData
 from app.schemas.common import ApiSuccessResponse
 from app.schemas.frontend_compat import FrontendUiFields
 
+
 def _parse_uuid_list(values: object, *, field_name: str) -> list[uuid.UUID]:
     """Parse a list of UUID strings."""
     if not isinstance(values, list) or len(values) == 0:

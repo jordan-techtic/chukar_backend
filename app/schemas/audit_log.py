@@ -3,7 +3,7 @@
 from datetime import UTC, date, datetime, time
 from typing import Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.models.audit_log import AuditLog
 from app.models.user import User
@@ -113,18 +113,58 @@ class AuditLogEntryData(FrontendUiFields):
 class AuditLogListData(BaseModel):
     """Paginated audit log list."""
 
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "logs": [
+                        {
+                            "id": "550e8400-e29b-41d4-a716-446655440099",
+                            "timestamp": "2026-09-18T15:54:00Z",
+                            "action": "Created campaign",
+                            "action_type": "Create",
+                            "user": "Amy Morse",
+                            "status": "SUCCESS",
+                            "system": "marketing-calendar",
+                            "title": "Created campaign",
+                        }
+                    ],
+                    "items": [
+                        {
+                            "id": "550e8400-e29b-41d4-a716-446655440099",
+                            "timestamp": "2026-09-18T15:54:00Z",
+                            "action": "Created campaign",
+                            "action_type": "Create",
+                            "user": "Amy Morse",
+                            "status": "SUCCESS",
+                            "system": "marketing-calendar",
+                            "title": "Created campaign",
+                        }
+                    ],
+                    "total_count": 1,
+                    "page": 1,
+                    "limit": 20,
+                    "total": 1,
+                    "total_pages": 1,
+                    "has_next": False,
+                    "has_previous": False,
+                }
+            ]
+        }
+    )
+
     logs: list[AuditLogEntryData] = Field(..., description="Audit logs for the current page.")
     items: list[AuditLogEntryData] = Field(
         ...,
         description="Alias of logs for pagination clients.",
     )
     total_count: int = Field(..., description="Total audit logs matching the query.")
-    page: int
-    limit: int
-    total: int
-    total_pages: int
-    has_next: bool
-    has_previous: bool
+    page: int = Field(..., description="Current page (1-based).")
+    limit: int = Field(..., description="Page size.")
+    total: int = Field(..., description="Total matching rows.")
+    total_pages: int = Field(..., description="Total pages.")
+    has_next: bool = Field(..., description="True if another page exists.")
+    has_previous: bool = Field(..., description="True if a previous page exists.")
 
     @classmethod
     def from_page(
@@ -152,6 +192,40 @@ class AuditLogListData(BaseModel):
 
 class AuditLogListSuccessResponse(ApiSuccessResponse[AuditLogListData]):
     """200 response for audit log list."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "success": True,
+                    "message": "Audit logs retrieved successfully.",
+                    "error": None,
+                    "data": {
+                        "logs": [
+                            {
+                                "id": "550e8400-e29b-41d4-a716-446655440099",
+                                "timestamp": "2026-09-18T15:54:00Z",
+                                "action": "Updated event",
+                                "action_type": "Update",
+                                "user": "Devon Clay",
+                                "status": "SUCCESS",
+                                "system": "marketing-calendar",
+                                "title": "Updated event",
+                            }
+                        ],
+                        "items": [],
+                        "total_count": 1,
+                        "page": 1,
+                        "limit": 20,
+                        "total": 1,
+                        "total_pages": 1,
+                        "has_next": False,
+                        "has_previous": False,
+                    },
+                }
+            ]
+        }
+    )
 
 
 def format_user_display(user: User | None) -> str:

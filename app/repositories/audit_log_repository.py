@@ -1,6 +1,5 @@
 """Audit log persistence queries."""
 
-import uuid
 from datetime import datetime
 
 from sqlalchemy import func, select

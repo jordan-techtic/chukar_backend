@@ -29,12 +29,19 @@ router = APIRouter(
 
 MarketingMemberUser = Annotated[User, Depends(require_role(UserRole.MARKETING_TEAM_MEMBER))]
 
-_ERROR_RESPONSES: dict[int, dict] = {
+_LIST_USERS_ERROR_RESPONSES: dict[int, dict] = {
+    401: {"model": ApiErrorResponse, "description": "Missing or invalid credentials."},
+    403: {"model": ApiErrorResponse, "description": "Forbidden for non marketing-team-member."},
+    422: {"model": ApiErrorResponse, "description": "Invalid pagination query (page/limit)."},
+    500: {"model": ApiErrorResponse, "description": "Unexpected server error."},
+}
+
+_INVITE_ERROR_RESPONSES: dict[int, dict] = {
     400: {"model": ApiErrorResponse, "description": "Invalid request parameters."},
     401: {"model": ApiErrorResponse, "description": "Missing or invalid credentials."},
     403: {"model": ApiErrorResponse, "description": "Forbidden for non marketing-team-member."},
-    409: {"model": ApiErrorResponse, "description": "Duplicate email address."},
-    422: {"model": ApiErrorResponse, "description": "Request validation failed."},
+    409: {"model": ApiErrorResponse, "description": "Duplicate email (`EMAIL_ALREADY_EXISTS`)."},
+    422: {"model": ApiErrorResponse, "description": "Validation failed (names, email, phone, terms_accepted)."},
     500: {"model": ApiErrorResponse, "description": "Unexpected server error."},
 }
 
@@ -68,7 +75,7 @@ def get_pagination(
         "timestamp. Supports optional `search` on email or name. "
         "Requires the `marketing-team-member` role."
     ),
-    responses=_ERROR_RESPONSES,
+    responses=_LIST_USERS_ERROR_RESPONSES,
 )
 def list_users(
     _user: MarketingMemberUser,
@@ -106,7 +113,7 @@ def list_users(
         "and ignored. Requires the `marketing-team-member` role. Invitation email is "
         "sent via SendGrid when configured."
     ),
-    responses=_ERROR_RESPONSES,
+    responses=_INVITE_ERROR_RESPONSES,
 )
 def invite_user(
     body: UserInviteRequest,
