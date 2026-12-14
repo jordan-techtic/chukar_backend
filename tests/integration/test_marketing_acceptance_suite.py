@@ -14,6 +14,8 @@ EVENTS = "/api/v1/marketing-team-member/events"
 HOLIDAYS = "/api/v1/marketing-team-member/holidays"
 CATEGORIES = "/api/v1/marketing-team-member/categories"
 USERS = "/api/v1/marketing-team-member/users"
+INVITE = "/api/v1/marketing-team-member/invite"
+FILTERS = "/api/v1/marketing-team-member/filters"
 EMAIL_PERF = "/api/v1/marketing-team-member/email-performance"
 AUDIENCE = "/api/v1/marketing-team-member/audience-breakdown"
 
@@ -563,7 +565,15 @@ def test_cf322_invite_201(
     member_headers: dict[str, str],
 ) -> None:
   r = marketing_member_client.post(
-      USERS, headers=member_headers, json={"email": "invite.new@test.com", "role": "User"}
+      INVITE,
+      headers=member_headers,
+      json={
+          "first_name": "Invite",
+          "last_name": "New",
+          "email": "invite.new@test.com",
+          "role": "User",
+          "terms_accepted": True,
+      },
   )
   assert r.status_code == 201
 
@@ -574,11 +584,51 @@ def test_cf322_invite_409(
     regular_user,
 ) -> None:
   r = marketing_member_client.post(
-      USERS,
+      INVITE,
       headers=member_headers,
-      json={"email": regular_user.email, "role": "User"},
+      json={
+          "first_name": "Dup",
+          "last_name": "User",
+          "email": regular_user.email,
+          "role": "User",
+          "terms_accepted": True,
+      },
   )
   assert r.status_code == 409
+
+
+# --- CF-325 Invite-user ---
+
+
+def test_cf325_invite_201(
+    marketing_member_client: TestClient,
+    member_headers: dict[str, str],
+) -> None:
+  r = marketing_member_client.post(
+      INVITE,
+      headers=member_headers,
+      json={
+          "first_name": "John",
+          "last_name": "Doe",
+          "email": "cf325.invite@test.com",
+          "phone_number": "1234567890",
+          "role": "Admin",
+          "bio": "Bio text",
+          "terms_accepted": True,
+      },
+  )
+  assert r.status_code == 201
+  data = r.json()["data"]
+  assert data["first_name"] == "John"
+  assert data["created_at"]
+
+
+def test_cf325_users_403_other_role(
+    marketing_member_client: TestClient,
+    other_user,
+) -> None:
+  headers = {"Authorization": f"Bearer {create_access_token(str(other_user.id))}"}
+  assert marketing_member_client.get(USERS, headers=headers).status_code == 403
 
 
 def test_cf322_users_422_limit(
@@ -590,3 +640,20 @@ def test_cf322_users_422_limit(
 
 def test_cf322_users_401(marketing_member_client: TestClient) -> None:
   assert marketing_member_client.get(USERS).status_code == 401
+
+
+# --- CF-309 Advance filters ---
+
+
+def test_cf309_filters_401(marketing_member_client: TestClient) -> None:
+  assert (
+      marketing_member_client.post(
+          FILTERS,
+          json={
+              "activity_categories": ["550e8400-e29b-41d4-a716-446655440001"],
+              "activity_types": ["660e8400-e29b-41d4-a716-446655440001"],
+              "email": "user@example.com",
+          },
+      ).status_code
+      == 401
+  )

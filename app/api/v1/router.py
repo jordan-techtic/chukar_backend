@@ -6,9 +6,11 @@ from app.api.v1.endpoints import (
     health,
     marketing_team_member_activities,
     marketing_team_member_activity_types,
+    marketing_team_member_audit_logs,
     marketing_team_member_calendar,
     marketing_team_member_categories,
     marketing_team_member_events,
+    marketing_team_member_filters,
     marketing_team_member_holidays,
     marketing_team_member_metrics,
     marketing_team_member_notes,
@@ -24,7 +26,9 @@ api_v1_router.include_router(marketing_team_member_holidays.router)
 api_v1_router.include_router(marketing_team_member_categories.router)
 api_v1_router.include_router(marketing_team_member_activity_types.router)
 api_v1_router.include_router(marketing_team_member_activities.router)
+api_v1_router.include_router(marketing_team_member_audit_logs.router)
 api_v1_router.include_router(marketing_team_member_events.router)
+api_v1_router.include_router(marketing_team_member_filters.router)
 api_v1_router.include_router(marketing_team_member_metrics.router)
 api_v1_router.include_router(marketing_team_member_calendar.router)
 api_v1_router.include_router(marketing_team_member_notes.router)

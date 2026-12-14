@@ -13,6 +13,7 @@ from app.schemas.activity import (
     ActivityUpdateRequest,
 )
 from app.services.activity_notification_service import ActivityNotificationService
+from app.services.audit_log_service import AuditLogService
 from app.utils.campaign_code import generate_campaign_code
 from app.utils.date_range import derive_sort_end_date, validate_date_range_format
 from app.utils.datetime_parse import parse_iso_date, parse_iso_datetime
@@ -25,9 +26,11 @@ class ActivityService:
         self,
         activity_repository: ActivityRepository,
         notification_service: ActivityNotificationService | None = None,
+        audit_log_service: AuditLogService | None = None,
     ) -> None:
         self._activities = activity_repository
         self._notifications = notification_service or ActivityNotificationService()
+        self._audit_logs = audit_log_service
 
     def create_activity(
         self,
@@ -37,14 +40,22 @@ class ActivityService:
     ) -> Activity:
         """Create an activity after validation and uniqueness checks."""
         if payload.is_calendar_contract():
-            return self._create_calendar_activity(payload, created_by_id=created_by_id)
-        if payload.is_annual_date_contract():
-            return self._create_annual_date_activity(payload, created_by_id=created_by_id)
-        if payload.is_campaign_contract():
-            return self._create_campaign_activity(payload, created_by_id=created_by_id)
-        if payload.is_manage_activity_contract():
-            return self._create_manage_activity(payload, created_by_id=created_by_id)
-        return self._create_popup_activity(payload, created_by_id=created_by_id)
+            activity = self._create_calendar_activity(payload, created_by_id=created_by_id)
+        elif payload.is_annual_date_contract():
+            activity = self._create_annual_date_activity(payload, created_by_id=created_by_id)
+        elif payload.is_campaign_contract():
+            activity = self._create_campaign_activity(payload, created_by_id=created_by_id)
+        elif payload.is_manage_activity_contract():
+            activity = self._create_manage_activity(payload, created_by_id=created_by_id)
+        else:
+            activity = self._create_popup_activity(payload, created_by_id=created_by_id)
+
+        self._record_activity_audit(
+            user_id=created_by_id,
+            action=f"Created activity {activity.activity_name}",
+            action_type="Create",
+        )
+        return activity
 
     def _create_calendar_activity(
         self,
@@ -285,11 +296,24 @@ class ActivityService:
             sort_desc=sort_desc,
         )
 
-    def update_activity(self, activity_id: uuid.UUID, payload: ActivityUpdateRequest) -> Activity:
+    def update_activity(
+        self,
+        activity_id: uuid.UUID,
+        payload: ActivityUpdateRequest,
+        *,
+        actor_user_id: uuid.UUID | None = None,
+    ) -> Activity:
         """Update an activity (manage-activity or monthly calendar contract)."""
         if payload.is_manage_update():
-            return self._update_manage_activity(activity_id, payload)
-        return self._update_calendar_activity(activity_id, payload)
+            activity = self._update_manage_activity(activity_id, payload)
+        else:
+            activity = self._update_calendar_activity(activity_id, payload)
+        self._record_activity_audit(
+            user_id=actor_user_id,
+            action=f"Updated activity {activity.activity_name}",
+            action_type="Update",
+        )
+        return activity
 
     def _update_calendar_activity(
         self,
@@ -370,9 +394,32 @@ class ActivityService:
 
         return self._activities.save(activity)
 
-    def delete_activity(self, activity_id: uuid.UUID) -> None:
+    def delete_activity(self, activity_id: uuid.UUID, *, actor_user_id: uuid.UUID | None = None) -> None:
         """Soft-delete an activity."""
         activity = self._activities.get_by_id(activity_id)
         if activity is None:
             raise NotFoundError("Activity not found.", code="ACTIVITY_NOT_FOUND")
         self._activities.soft_delete(activity)
+        self._record_activity_audit(
+            user_id=actor_user_id,
+            action=f"Deleted activity {activity.activity_name}",
+            action_type="Delete",
+        )
+
+    def _record_activity_audit(
+        self,
+        *,
+        user_id: uuid.UUID | None,
+        action: str,
+        action_type: str,
+    ) -> None:
+        """Write an activity audit row when audit logging is configured."""
+        if self._audit_logs is None:
+            return
+        self._audit_logs.record_safe(
+            user_id=user_id,
+            action=action,
+            action_type=action_type,
+            status="SUCCESS",
+            system="marketing-calendar",
+        )

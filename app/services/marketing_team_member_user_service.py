@@ -1,6 +1,7 @@
 """Manage-users business logic for marketing team members."""
 
 import secrets
+import uuid
 
 from app.clients.sendgrid_client import SendGridClient
 from app.core.security import hash_password
@@ -9,6 +10,7 @@ from app.models.user import User, UserRole
 from app.repositories.user_repository import UserRepository
 from app.schemas.marketing_team_member_user import UserInviteRequest
 from app.schemas.pagination import PaginationParams
+from app.services.audit_log_service import AuditLogService
 
 
 class MarketingTeamMemberUserService:
@@ -18,9 +20,11 @@ class MarketingTeamMemberUserService:
         self,
         user_repository: UserRepository,
         sendgrid_client: SendGridClient | None = None,
+        audit_log_service: AuditLogService | None = None,
     ) -> None:
         self._users = user_repository
         self._sendgrid = sendgrid_client or SendGridClient()
+        self._audit_logs = audit_log_service
 
     def list_users(
         self,
@@ -35,18 +39,19 @@ class MarketingTeamMemberUserService:
             limit=pagination.limit,
         )
 
-    def invite_user(self, payload: UserInviteRequest) -> User:
-        """Invite a new user by email."""
+    def invite_user(
+        self,
+        payload: UserInviteRequest,
+        *,
+        actor_user_id: uuid.UUID | None = None,
+    ) -> User:
+        """Invite a new user with profile details and send notification email."""
         email = str(payload.email).lower()
         if self._users.get_by_email(email):
             raise ConflictError(
                 "A user with this email already exists.",
                 code="EMAIL_ALREADY_EXISTS",
             )
-
-        local_part = email.split("@", 1)[0]
-        first_name = local_part.replace(".", " ").replace("_", " ").title()[:50] or "Invited"
-        last_name = "User"
 
         app_role = (
             UserRole.MARKETING_TEAM_MEMBER.value
@@ -56,8 +61,10 @@ class MarketingTeamMemberUserService:
 
         user = User(
             email=email,
-            first_name=first_name,
-            last_name=last_name,
+            first_name=payload.first_name,
+            last_name=payload.last_name,
+            phone_number=payload.phone_number,
+            bio=payload.bio,
             hashed_password=hash_password(secrets.token_urlsafe(24)),
             role=app_role,
             management_role=payload.role,
@@ -71,4 +78,13 @@ class MarketingTeamMemberUserService:
             )
         except Exception:
             pass
+        if self._audit_logs is not None:
+            display_name = f"{payload.first_name} {payload.last_name}".strip()
+            self._audit_logs.record_safe(
+                user_id=actor_user_id,
+                action=f"Invited user {display_name}",
+                action_type="Create",
+                status="SUCCESS",
+                system="user-management",
+            )
         return created

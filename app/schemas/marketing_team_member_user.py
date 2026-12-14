@@ -1,5 +1,6 @@
 """Manage-users API schemas."""
 
+import re
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
@@ -12,32 +13,79 @@ from app.utils.datetime_parse import format_iso_datetime
 
 MANAGEMENT_ROLES: frozenset[str] = frozenset({"Admin", "User"})
 
+_PHONE_PATTERN = re.compile(r"^[+]?[0-9\s\-()]{7,25}$")
+
 
 class UserInviteRequest(BaseModel):
-    """POST /marketing-team-member/users body."""
+    """POST /marketing-team-member/invite body."""
 
     model_config = ConfigDict(
         extra="ignore",
         json_schema_extra={
             "examples": [
                 {
-                    "email": "john.doe@company.com",
+                    "first_name": "John",
+                    "last_name": "Doe",
+                    "email": "john.doe@example.com",
+                    "phone_number": "1234567890",
                     "role": "Admin",
+                    "bio": "A brief bio about John.",
+                    "terms_accepted": True,
+                    "unrecognized_field": "ignored",
+                    "unrecognized_fields": "ignored",
                 }
             ]
         },
     )
 
+    first_name: str = Field(
+        ...,
+        min_length=1,
+        max_length=50,
+        description="Invited user's first name.",
+        examples=["John"],
+    )
+    last_name: str = Field(
+        ...,
+        min_length=1,
+        max_length=50,
+        description="Invited user's last name.",
+        examples=["Doe"],
+    )
     email: EmailStr = Field(
         ...,
-        description="Email address for the invited user.",
-        examples=["john.doe@company.com"],
+        description="Email address for the invited user (must be unique).",
+        examples=["john.doe@example.com"],
+    )
+    phone_number: str | None = Field(
+        default=None,
+        description="Optional phone number (digits, spaces, + prefix, or parentheses).",
+        examples=["1234567890"],
     )
     role: Literal["Admin", "User"] = Field(
         ...,
         description="Management role assigned to the user.",
         examples=["Admin"],
     )
+    bio: str | None = Field(
+        default=None,
+        max_length=250,
+        description="Optional biography (max 250 characters).",
+        examples=["A brief bio about John."],
+    )
+    terms_accepted: bool = Field(
+        ...,
+        description="Must be true to send an invite.",
+        examples=[True],
+    )
+
+    @field_validator("first_name", "last_name", mode="before")
+    @classmethod
+    def strip_required_names(cls, value: object) -> object:
+        """Trim whitespace from name fields."""
+        if isinstance(value, str):
+            return value.strip()
+        return value
 
     @field_validator("email", mode="before")
     @classmethod
@@ -46,6 +94,77 @@ class UserInviteRequest(BaseModel):
         if isinstance(value, str):
             return value.strip().lower()
         return value
+
+    @field_validator("phone_number", "bio", mode="before")
+    @classmethod
+    def normalize_optional_strings(cls, value: object) -> object | None:
+        """Trim optional strings; blank becomes null."""
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
+
+    @field_validator("phone_number")
+    @classmethod
+    def validate_phone_number(cls, value: str | None) -> str | None:
+        """Validate optional phone format."""
+        if value is None:
+            return None
+        if not _PHONE_PATTERN.match(value):
+            raise ValueError("Invalid phone number format.")
+        return value
+
+    @field_validator("terms_accepted")
+    @classmethod
+    def terms_must_be_accepted(cls, value: bool) -> bool:
+        """Require explicit terms acceptance before inviting."""
+        if value is not True:
+            raise ValueError("terms_accepted must be true.")
+        return value
+
+
+class InvitedUserData(FrontendUiFields):
+    """Response payload after a successful user invitation."""
+
+    id: str = Field(..., description="User UUID.")
+    first_name: str = Field(..., description="User first name.")
+    last_name: str = Field(..., description="User last name.")
+    email: str = Field(..., description="User email address.")
+    phone_number: str | None = Field(default=None, description="Optional phone number.")
+    role: str = Field(..., description="Management role (Admin or User).", examples=["Admin"])
+    roles: list[str] = Field(
+        ...,
+        description="Roles array for UI bindings.",
+        examples=[["Admin"]],
+    )
+    bio: str | None = Field(default=None, description="Optional biography.")
+    name: str = Field(..., description="Full display name for UI bindings.")
+    created_at: str = Field(..., description="Creation timestamp (ISO 8601 UTC).")
+    updated_at: str = Field(..., description="Last update timestamp (ISO 8601 UTC).")
+
+    @classmethod
+    def from_user(cls, user: User) -> Self:
+        """Map ORM user to invite response DTO."""
+        display_name = f"{user.first_name} {user.last_name}".strip()
+        management_role = (
+            user.management_role if user.management_role in MANAGEMENT_ROLES else "User"
+        )
+        return cls(
+            id=str(user.id),
+            first_name=user.first_name,
+            last_name=user.last_name,
+            email=user.email,
+            phone_number=user.phone_number,
+            phone=user.phone_number,
+            role=management_role,
+            roles=[management_role],
+            bio=user.bio,
+            name=display_name,
+            created_at=format_iso_datetime(user.created_at),
+            updated_at=format_iso_datetime(user.updated_at),
+        )
 
 
 class ManagedUserData(FrontendUiFields):
@@ -76,7 +195,9 @@ class ManagedUserData(FrontendUiFields):
     def from_user(cls, user: User) -> Self:
         """Map ORM user to manage-users DTO."""
         display_name = f"{user.first_name} {user.last_name}".strip()
-        management_role = user.management_role if user.management_role in MANAGEMENT_ROLES else "User"
+        management_role = (
+            user.management_role if user.management_role in MANAGEMENT_ROLES else "User"
+        )
         return cls(
             id=str(user.id),
             email=user.email,
@@ -130,7 +251,7 @@ class ManagedUserListData(BaseModel):
         )
 
 
-class UserInviteSuccessResponse(ApiSuccessResponse[ManagedUserData]):
+class UserInviteSuccessResponse(ApiSuccessResponse[InvitedUserData]):
     """201 response for user invitation."""
 
 
