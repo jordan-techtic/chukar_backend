@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db.base import Base
-from app.exceptions.domain import BadRequestError, ConflictError
+from app.exceptions.domain import AppError, BadRequestError, ConflictError
 from app.models.activity import Activity
 from app.repositories.activity_repository import ActivityRepository
 from app.schemas.activity import ActivityCreateRequest
@@ -215,12 +215,58 @@ def test_create_manage_activity_duplicate_name(
 def test_create_manage_activity_invalid_type(
     activity_service: tuple[ActivityService, Session],
 ) -> None:
-    """Invalid manage activity type raises bad request."""
+    """Invalid manage activity type is a 422 (CF-318 lists no 400)."""
     service, _session = activity_service
     payload = ActivityCreateRequest(
         activity_name="Bad Type",
         activity_type="Invalid",
     )
-    with pytest.raises(BadRequestError) as exc:
+    with pytest.raises(AppError) as exc:
         service.create_activity(payload, created_by_id=None)
+    assert exc.value.status_code == 422
     assert exc.value.code == "INVALID_ACTIVITY_TYPE"
+
+
+class _RecordingNotifications:
+    def __init__(self) -> None:
+        self.created: list[Activity] = []
+
+    def notify_activity_created(self, activity: Activity) -> None:
+        self.created.append(activity)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"activity_name": "Mgr", "activity_type": "Email send"},
+        {
+            "activity_name": "Popup",
+            "activity_type": "Email send",
+            "description": "d",
+            "end_date": "2024-01-01",
+        },
+        {"name": "Cal", "date_range": "Sep 1 - 30", "activity_type": "Email send"},
+    ],
+)
+def test_notification_sent_for_every_create_contract(
+    activity_service: tuple[ActivityService, Session],
+    body: dict,
+) -> None:
+    """Activity notifications fire on every create path, not only manage-activity."""
+    service, _session = activity_service
+    recorder = _RecordingNotifications()
+    service._notifications = recorder  # type: ignore[assignment]
+    created = service.create_activity(ActivityCreateRequest(**body), created_by_id=None)
+    assert recorder.created == [created]
+
+
+def test_activity_type_is_case_insensitive_and_canonicalised(
+    activity_service: tuple[ActivityService, Session],
+) -> None:
+    """'email SEND' is stored as the canonical 'Email send'."""
+    service, _session = activity_service
+    created = service.create_activity(
+        ActivityCreateRequest(activity_name="Case", activity_type="email SEND"),
+        created_by_id=None,
+    )
+    assert created.activity_type == "Email send"

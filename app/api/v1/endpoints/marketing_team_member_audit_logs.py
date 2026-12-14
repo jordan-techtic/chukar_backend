@@ -25,6 +25,8 @@ router = APIRouter(
     tags=["Marketing Team Member Audit Logs"],
 )
 
+# CF-317 spec: any authenticated user may read audit logs (role scoping is an open
+# product question; see ticket feasibility questions).
 AuthenticatedUser = Annotated[User, Depends(get_current_user)]
 
 _ERROR_RESPONSES: dict[int, dict] = {
@@ -73,7 +75,9 @@ def get_audit_log_list_query(
     description=(
         "Returns a paginated list of marketing module audit log entries with optional "
         "`start_date` and `end_date` filters. Each row includes `timestamp`, `action`, "
-        "`action_type`, `user`, `status`, and `system`. Requires authentication."
+        "`action_type`, `user`, `status`, and `system`. Logs are team-wide (all marketing "
+        "team members' create/update/delete actions, SUCCESS and FAILED). A date-only "
+        "`end_date` includes that whole day. Requires authentication (CF-317)."
     ),
     responses=_ERROR_RESPONSES,
 )

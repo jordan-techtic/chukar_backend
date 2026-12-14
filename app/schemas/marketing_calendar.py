@@ -1,6 +1,6 @@
 """Unified marketing calendar feed schemas."""
 
-from datetime import UTC, date, datetime, time
+from datetime import date
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
@@ -11,15 +11,16 @@ from app.models.calendar_note import CalendarNote
 from app.schemas.common import ApiSuccessResponse
 from app.schemas.frontend_compat import FrontendUiFields
 from app.schemas.pagination import PageMeta
-from app.utils.datetime_parse import format_iso_datetime, parse_iso_date, parse_iso_datetime
-
-
-def _parse_calendar_bound(value: str) -> date:
-    """Parse ISO calendar date or datetime string to a date."""
-    try:
-        return parse_iso_date(value)
-    except ValueError:
-        return parse_iso_datetime(value).date()
+from app.utils.date_bounds import (
+    DateTimeBounds,
+    bound_to_date,
+    parse_datetime_bounds,
+    parse_end_bound,
+    parse_start_bound,
+    validate_bounds_order,
+)
+from app.utils.datetime_parse import format_iso_datetime
+from app.utils.like import MAX_SEARCH_LENGTH
 
 
 class CalendarListQuery(BaseModel):
@@ -27,10 +28,16 @@ class CalendarListQuery(BaseModel):
 
     view: Literal["feed", "historical"] = Field(
         default="feed",
-        description="`feed` returns events and notes; `historical` returns activities with metrics.",
+        description=(
+            "`feed` returns events and notes; `historical` returns activities with metrics."
+        ),
         examples=["feed"],
     )
-    search: str | None = Field(default=None, description="Search titles and descriptions.")
+    search: str | None = Field(
+        default=None,
+        max_length=MAX_SEARCH_LENGTH,
+        description="Search titles and descriptions (max 100 characters).",
+    )
     start_date: str | None = Field(
         default=None,
         description="Filter range start (YYYY-MM-DD or ISO 8601 datetime).",
@@ -38,7 +45,10 @@ class CalendarListQuery(BaseModel):
     )
     end_date: str | None = Field(
         default=None,
-        description="Filter range end (YYYY-MM-DD or ISO 8601 datetime).",
+        description=(
+            "Filter range end (YYYY-MM-DD or ISO 8601 datetime). A date-only value "
+            "includes the whole day."
+        ),
         examples=["2023-09-30T23:59:59Z"],
     )
     page: int = Field(default=1, ge=1, description="Page number (1-based).")
@@ -52,52 +62,29 @@ class CalendarListQuery(BaseModel):
     @model_validator(mode="after")
     def validate_range(self) -> Self:
         """Validate optional ISO date or datetime bounds."""
-        start_bound: date | None = None
-        end_bound: date | None = None
         if self.start_date:
             try:
-                start_bound = _parse_calendar_bound(self.start_date)
+                parse_start_bound(self.start_date)
             except ValueError as exc:
                 raise ValueError(
                     "start_date must be a valid ISO 8601 date or datetime.",
                 ) from exc
         if self.end_date:
             try:
-                end_bound = _parse_calendar_bound(self.end_date)
+                parse_end_bound(self.end_date)
             except ValueError as exc:
                 raise ValueError("end_date must be a valid ISO 8601 date or datetime.") from exc
-        if start_bound and end_bound and end_bound < start_bound:
-            raise ValueError("end_date must be on or after start_date.")
+        validate_bounds_order(self.parsed_bounds())
         return self
 
-    def parsed_range(self) -> tuple[datetime | None, datetime | None]:
-        """Return parsed filter datetimes."""
-        start: datetime | None = None
-        end: datetime | None = None
-        if self.start_date:
-            try:
-                start = parse_iso_datetime(self.start_date)
-            except ValueError:
-                start = datetime.combine(
-                    _parse_calendar_bound(self.start_date),
-                    time.min,
-                    tzinfo=UTC,
-                )
-        if self.end_date:
-            try:
-                end = parse_iso_datetime(self.end_date)
-            except ValueError:
-                end = datetime.combine(
-                    _parse_calendar_bound(self.end_date),
-                    time.max.replace(microsecond=0),
-                    tzinfo=UTC,
-                )
-        return start, end
+    def parsed_bounds(self) -> DateTimeBounds:
+        """Datetime filter bounds; a date-only end_date becomes an exclusive next-day bound."""
+        return parse_datetime_bounds(self.start_date, self.end_date)
 
     def parsed_activity_date_range(self) -> tuple[date | None, date | None]:
-        """Return parsed filter dates for historical activity queries."""
-        start = _parse_calendar_bound(self.start_date) if self.start_date else None
-        end = _parse_calendar_bound(self.end_date) if self.end_date else None
+        """Inclusive calendar-date bounds for DATE columns (historical activities)."""
+        start = bound_to_date(self.start_date) if self.start_date else None
+        end = bound_to_date(self.end_date) if self.end_date else None
         return start, end
 
 
@@ -107,10 +94,21 @@ class HistoricalActivityData(FrontendUiFields):
     id: str = Field(..., description="Activity UUID.")
     name: str = Field(..., description="Activity display name.", examples=["Activity 1"])
     date: str = Field(..., description="Activity date (YYYY-MM-DD).", examples=["2023-09-01"])
-    financial_metric: str = Field(
-        ...,
-        description="Formatted revenue metric from campaign performance.",
+    financial_metric: str | None = Field(
+        default=None,
+        description=(
+            "Formatted Klaviyo revenue for the activity's campaign_code (e.g. `$2,882.97`). "
+            "Null when there is no campaign_code, Klaviyo is not configured or failed, or "
+            "the code matches no Klaviyo campaign; see `data_source_status`."
+        ),
         examples=["$2,882.97"],
+    )
+    data_source_status: str = Field(
+        default="ok",
+        description=(
+            "Revenue lookup outcome: ok, not_configured, error, not_found, no_campaign_code."
+        ),
+        examples=["ok"],
     )
     description: str | None = Field(default=None, description="Activity notes/description.")
     event_subtitle: str | None = Field(
@@ -119,14 +117,25 @@ class HistoricalActivityData(FrontendUiFields):
     )
 
     @classmethod
-    def from_activity(cls, activity: Activity, *, financial_metric: str) -> Self:
-        """Map ORM activity to historical calendar DTO."""
+    def from_activity(
+        cls,
+        activity: Activity,
+        *,
+        financial_metric: str | None,
+        data_source_status: str = "ok",
+    ) -> Self:
+        """Map ORM activity to historical calendar DTO.
+
+        ``date`` is ``scheduled_date`` falling back to ``end_date`` -- the same expression
+        the repository filters and sorts on.
+        """
         activity_date = activity.scheduled_date or activity.end_date
         return cls(
             id=str(activity.id),
             name=activity.activity_name,
             date=activity_date.isoformat(),
             financial_metric=financial_metric,
+            data_source_status=data_source_status,
             description=activity.description,
             event_subtitle=activity.event_subtitle,
         )
@@ -136,6 +145,12 @@ class HistoricalCalendarListData(BaseModel):
     """Paginated historical activities for week-calendar view."""
 
     view: Literal["historical"] = "historical"
+    data_source_status: str = Field(
+        default="ok",
+        description=(
+            "Klaviyo revenue lookup outcome for this page: ok, not_configured or error."
+        ),
+    )
     activities: list[HistoricalActivityData] = Field(
         ...,
         description="Historical activities for the current page.",
@@ -160,10 +175,12 @@ class HistoricalCalendarListData(BaseModel):
         total: int,
         page: int,
         limit: int,
+        data_source_status: str = "ok",
     ) -> Self:
         """Build historical list response with pagination metadata."""
         meta = PageMeta.from_total(total=total, page=page, limit=limit)
         return cls(
+            data_source_status=data_source_status,
             activities=rows,
             items=rows,
             total_count=total,

@@ -230,3 +230,8 @@ node_modules/
 *.db
 .DS_Store
 _alex_*
+# Local env/secrets files (keep the template tracked)
+.env.*
+!.env.example
+project.env
+*.env

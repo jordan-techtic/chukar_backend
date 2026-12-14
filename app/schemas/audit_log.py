@@ -1,6 +1,5 @@
 """Audit log list API schemas."""
 
-from datetime import UTC, date, datetime, time
 from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -10,16 +9,14 @@ from app.models.user import User
 from app.schemas.common import ApiSuccessResponse
 from app.schemas.frontend_compat import FrontendUiFields
 from app.schemas.pagination import PageMeta
-from app.utils.datetime_parse import format_iso_datetime, parse_iso_date, parse_iso_datetime
-
-
-def _parse_audit_bound(value: str) -> datetime:
-    """Parse ISO date or datetime for audit log filtering."""
-    try:
-        return parse_iso_datetime(value)
-    except ValueError:
-        parsed_date = parse_iso_date(value)
-        return datetime.combine(parsed_date, time.min, tzinfo=UTC)
+from app.utils.date_bounds import (
+    DateTimeBounds,
+    parse_datetime_bounds,
+    parse_end_bound,
+    parse_start_bound,
+    validate_bounds_order,
+)
+from app.utils.datetime_parse import format_iso_datetime
 
 
 class AuditLogListQuery(BaseModel):
@@ -32,7 +29,10 @@ class AuditLogListQuery(BaseModel):
     )
     end_date: str | None = Field(
         default=None,
-        description="Filter range end (YYYY-MM-DD or ISO 8601 datetime).",
+        description=(
+            "Filter range end (YYYY-MM-DD or ISO 8601 datetime). A date-only value includes "
+            "the whole day."
+        ),
         examples=["2026-09-30T23:59:59Z"],
     )
     page: int = Field(default=1, ge=1, description="Page number (1-based).")
@@ -46,41 +46,22 @@ class AuditLogListQuery(BaseModel):
     @model_validator(mode="after")
     def validate_range(self) -> Self:
         """Validate optional filter bounds."""
-        start_bound: date | None = None
-        end_bound: date | None = None
         if self.start_date:
             try:
-                start_bound = _parse_audit_bound(self.start_date).date()
+                parse_start_bound(self.start_date)
             except ValueError as exc:
                 raise ValueError("start_date must be a valid ISO 8601 date or datetime.") from exc
         if self.end_date:
             try:
-                end_bound = _parse_audit_bound(self.end_date).date()
+                parse_end_bound(self.end_date)
             except ValueError as exc:
                 raise ValueError("end_date must be a valid ISO 8601 date or datetime.") from exc
-        if start_bound and end_bound and end_bound < start_bound:
-            raise ValueError("end_date must be on or after start_date.")
+        validate_bounds_order(self.parsed_bounds())
         return self
 
-    def parsed_datetime_range(self) -> tuple[datetime | None, datetime | None]:
-        """Return parsed filter datetimes inclusive of full end day when date-only."""
-        start: datetime | None = None
-        end: datetime | None = None
-        if self.start_date:
-            try:
-                start = parse_iso_datetime(self.start_date)
-            except ValueError:
-                start = datetime.combine(parse_iso_date(self.start_date), time.min, tzinfo=UTC)
-        if self.end_date:
-            try:
-                end = parse_iso_datetime(self.end_date)
-            except ValueError:
-                end = datetime.combine(
-                    parse_iso_date(self.end_date),
-                    time.max.replace(microsecond=0),
-                    tzinfo=UTC,
-                )
-        return start, end
+    def parsed_bounds(self) -> DateTimeBounds:
+        """Filter bounds; a date-only end_date covers that whole day (exclusive next-day bound)."""
+        return parse_datetime_bounds(self.start_date, self.end_date)
 
 
 class AuditLogEntryData(FrontendUiFields):

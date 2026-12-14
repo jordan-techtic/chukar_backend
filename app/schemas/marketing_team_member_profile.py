@@ -10,6 +10,8 @@ if TYPE_CHECKING:
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from app.core.security import password_max_bytes
+from app.schemas.auth import TokenPairData
 from app.schemas.common import ApiSuccessResponse
 from app.schemas.frontend_compat import FrontendUiFields
 
@@ -66,6 +68,27 @@ class ProfileUpdateRequest(BaseModel):
         description="Optional short biography.",
         examples=["Tell us about yourself..."],
     )
+    current_password: str | None = Field(
+        default=None,
+        description=(
+            "Required only when `email` changes (re-authentication). Wrong or missing "
+            "value returns 400."
+        ),
+    )
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value: object) -> object:
+        """Emails are stored and compared lowercase."""
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
+    @field_validator("current_password")
+    @classmethod
+    def current_password_max_bytes(cls, value: str | None) -> str | None:
+        """Reject passwords bcrypt cannot process."""
+        return password_max_bytes(value) if value is not None else None
 
     @field_validator("first_name", "last_name", mode="before")
     @classmethod
@@ -120,6 +143,12 @@ class PasswordChangeRequest(BaseModel):
     )
     confirm_password: str = Field(..., min_length=1, description="Must match new_password.")
 
+    @field_validator("current_password", "new_password", "confirm_password")
+    @classmethod
+    def max_72_bytes(cls, value: str) -> str:
+        """bcrypt limit: at most 72 UTF-8 bytes (422 instead of a 500)."""
+        return password_max_bytes(value)
+
 
 class ProfileData(FrontendUiFields):
     """Profile fields returned after a successful update."""
@@ -153,5 +182,9 @@ class ProfileUpdateSuccessResponse(ApiSuccessResponse[ProfileData]):
     """200 response for profile update."""
 
 
-class PasswordChangeSuccessResponse(ApiSuccessResponse[None]):
-    """200 response for password change (message only)."""
+class PasswordChangeSuccessResponse(ApiSuccessResponse[TokenPairData]):
+    """200 response for password change.
+
+    Changing the password revokes every previously issued token; ``data`` carries a fresh
+    token pair so the current session can continue.
+    """

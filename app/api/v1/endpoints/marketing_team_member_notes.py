@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.dependencies.auth import require_role
 from app.models.user import User, UserRole
+from app.repositories.audit_log_repository import AuditLogRepository
 from app.repositories.calendar_note_repository import CalendarNoteRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.calendar_note import (
@@ -21,6 +22,7 @@ from app.schemas.calendar_note import (
     MarketingNoteUpdateSuccessResponse,
 )
 from app.schemas.common import ApiErrorResponse
+from app.services.audit_log_service import AuditLogService
 from app.services.calendar_note_service import CalendarNoteService
 
 router = APIRouter(
@@ -43,11 +45,19 @@ _ERROR_RESPONSES: dict[int, dict] = {
 
 def get_note_service(db: Annotated[Session, Depends(get_db)]) -> CalendarNoteService:
     """Provide a calendar note service with author resolution."""
-    return CalendarNoteService(CalendarNoteRepository(db), UserRepository(db))
+    return CalendarNoteService(
+        CalendarNoteRepository(db),
+        UserRepository(db),
+        audit_log_service=AuditLogService(AuditLogRepository(db)),
+    )
 
 
 def get_note_list_query(
-    search: str | None = Query(default=None, description="Search note titles and descriptions."),
+    search: str | None = Query(
+        default=None,
+        max_length=100,
+        description="Search note titles and descriptions (max 100 characters).",
+    ),
     page: int = Query(1, ge=1, description="Page number (1-based)."),
     limit: int = Query(20, ge=1, le=100, description="Page size (max 100)."),
 ) -> MarketingNoteListQuery:
@@ -120,11 +130,11 @@ def create_note(
 def update_note(
     note_id: uuid.UUID,
     body: MarketingNoteUpdateRequest,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[CalendarNoteService, Depends(get_note_service)],
 ) -> MarketingNoteUpdateSuccessResponse:
     """Update a note."""
-    data = service.update_marketing_note(note_id, body)
+    data = service.update_marketing_note(note_id, body, actor_user_id=user.id)
     return MarketingNoteUpdateSuccessResponse(
         message="Note updated successfully.",
         data=data,
@@ -140,8 +150,8 @@ def update_note(
 )
 def delete_note(
     note_id: uuid.UUID,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[CalendarNoteService, Depends(get_note_service)],
 ) -> None:
     """Delete a note."""
-    service.delete_note(note_id)
+    service.delete_note(note_id, actor_user_id=user.id)

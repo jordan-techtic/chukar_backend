@@ -57,7 +57,10 @@ def test_holidays_409_error_envelope(
         "start_date": "2026-06-01",
         "end_date": "2026-06-01",
     }
-    assert marketing_member_client.post(HOLIDAYS, headers=member_headers, json=payload).status_code == 201
+    assert (
+        marketing_member_client.post(HOLIDAYS, headers=member_headers, json=payload).status_code
+        == 201
+    )
     dup = marketing_member_client.post(HOLIDAYS, headers=member_headers, json=payload)
     assert dup.status_code == 409
     body = dup.json()

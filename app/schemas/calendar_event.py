@@ -1,6 +1,5 @@
 """Week calendar event API schemas."""
 
-from datetime import datetime
 from decimal import Decimal
 from typing import Literal, Self
 
@@ -9,7 +8,15 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.models.calendar_event import CalendarEvent
 from app.schemas.common import ApiSuccessResponse
 from app.schemas.pagination import PageMeta
+from app.utils.date_bounds import (
+    DateTimeBounds,
+    parse_datetime_bounds,
+    parse_end_bound,
+    parse_start_bound,
+    validate_bounds_order,
+)
 from app.utils.datetime_parse import format_iso_datetime, parse_iso_datetime
+from app.utils.like import MAX_SEARCH_LENGTH
 
 ALLOWED_EVENT_SORT_FIELDS: frozenset[str] = frozenset(
     {"start_date", "title", "created_at", "end_date"},
@@ -66,7 +73,9 @@ class EventCreateRequest(BaseModel):
     cost: Decimal | None = Field(
         default=None,
         gt=0,
-        description="Optional positive event cost.",
+        max_digits=12,
+        decimal_places=2,
+        description="Optional positive event cost (max 12 digits, 2 decimal places).",
         examples=["1250.50"],
     )
 
@@ -125,7 +134,9 @@ class EventUpdateRequest(BaseModel):
     cost: Decimal | None = Field(
         default=None,
         gt=0,
-        description="Updated optional positive cost.",
+        max_digits=12,
+        decimal_places=2,
+        description="Updated optional positive cost (max 12 digits, 2 decimal places).",
     )
 
     @field_validator("title", "campaign_code", mode="before")
@@ -162,17 +173,21 @@ class EventListQuery(BaseModel):
 
     start_date: str | None = Field(
         default=None,
-        description="Filter events overlapping this range start (ISO 8601 datetime).",
+        description="Filter events overlapping this range start (YYYY-MM-DD or ISO 8601).",
         examples=["2023-09-01T00:00:00Z"],
     )
     end_date: str | None = Field(
         default=None,
-        description="Filter events overlapping this range end (ISO 8601 datetime).",
+        description=(
+            "Filter events overlapping this range end (YYYY-MM-DD or ISO 8601). A date-only "
+            "value includes the whole day."
+        ),
         examples=["2023-09-07T23:59:59Z"],
     )
     search: str | None = Field(
         default=None,
-        description="Search event title, description, or campaign code.",
+        max_length=MAX_SEARCH_LENGTH,
+        description="Search event title, description, or campaign code (max 100 characters).",
     )
     page: int = Field(default=1, ge=1, description="Page number (1-based).")
     limit: int = Field(default=20, ge=1, le=100, description="Page size (max 100).")
@@ -188,28 +203,23 @@ class EventListQuery(BaseModel):
 
     @model_validator(mode="after")
     def validate_range(self) -> Self:
-        """Ensure filter datetimes are valid and ordered when both provided."""
-        start: datetime | None = None
-        end: datetime | None = None
+        """Ensure filter bounds are valid and ordered when both provided."""
         if self.start_date:
             try:
-                start = parse_iso_datetime(self.start_date)
+                parse_start_bound(self.start_date)
             except ValueError as exc:
-                raise ValueError("start_date must be a valid ISO 8601 datetime.") from exc
+                raise ValueError("start_date must be a valid ISO 8601 date or datetime.") from exc
         if self.end_date:
             try:
-                end = parse_iso_datetime(self.end_date)
+                parse_end_bound(self.end_date)
             except ValueError as exc:
-                raise ValueError("end_date must be a valid ISO 8601 datetime.") from exc
-        if start and end and end < start:
-            raise ValueError("end_date must be on or after start_date.")
+                raise ValueError("end_date must be a valid ISO 8601 date or datetime.") from exc
+        validate_bounds_order(self.parsed_bounds())
         return self
 
-    def parsed_range(self) -> tuple[datetime | None, datetime | None]:
-        """Return parsed filter datetimes."""
-        start = parse_iso_datetime(self.start_date) if self.start_date else None
-        end = parse_iso_datetime(self.end_date) if self.end_date else None
-        return start, end
+    def parsed_bounds(self) -> DateTimeBounds:
+        """Datetime filter bounds; a date-only end_date becomes an exclusive next-day bound."""
+        return parse_datetime_bounds(self.start_date, self.end_date)
 
 
 class EventData(BaseModel):

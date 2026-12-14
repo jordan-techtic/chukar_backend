@@ -33,3 +33,37 @@ class MarketingCalendarFilterRepository:
         self._db.commit()
         self._db.refresh(preset)
         return preset
+    def get_for_user(
+        self,
+        filter_id: uuid.UUID,
+        user_id: uuid.UUID,
+    ) -> MarketingCalendarFilter | None:
+        """Return the user's active preset by id (None if missing or owned by someone else)."""
+        stmt = select(MarketingCalendarFilter).where(
+            MarketingCalendarFilter.id == filter_id,
+            MarketingCalendarFilter.user_id == user_id,
+            MarketingCalendarFilter.is_active.is_(True),
+        )
+        return self._db.scalars(stmt).first()
+
+    def list_for_user(self, user_id: uuid.UUID) -> list[MarketingCalendarFilter]:
+        """Return the user's active presets, newest first."""
+        stmt = (
+            select(MarketingCalendarFilter)
+            .where(
+                MarketingCalendarFilter.user_id == user_id,
+                MarketingCalendarFilter.is_active.is_(True),
+            )
+            .order_by(MarketingCalendarFilter.created_at.desc(), MarketingCalendarFilter.id.asc())
+        )
+        return list(self._db.scalars(stmt).all())
+
+    def delete(self, preset: MarketingCalendarFilter) -> None:
+        """
+        Hard-delete a preset (commits).
+
+        Hard delete keeps the (user_id, fingerprint) unique constraint free so the same
+        combination can be saved again later.
+        """
+        self._db.delete(preset)
+        self._db.commit()

@@ -7,14 +7,20 @@ from app.exceptions.domain import BadRequestError, ConflictError, NotFoundError
 from app.models.calendar_event import CalendarEvent
 from app.repositories.calendar_event_repository import CalendarEventRepository
 from app.schemas.calendar_event import EventCreateRequest, EventListQuery, EventUpdateRequest
+from app.services.audit_log_service import AuditLogService, audit_scope
 from app.utils.datetime_parse import format_iso_datetime, parse_iso_datetime
 
 
 class CalendarEventService:
     """Use cases for marketing week calendar events."""
 
-    def __init__(self, event_repository: CalendarEventRepository) -> None:
+    def __init__(
+        self,
+        event_repository: CalendarEventRepository,
+        audit_log_service: AuditLogService | None = None,
+    ) -> None:
         self._events = event_repository
+        self._audit = audit_log_service
 
     def _parse_event_window(
         self,
@@ -46,28 +52,35 @@ class CalendarEventService:
         *,
         created_by_id: uuid.UUID | None,
     ) -> CalendarEvent:
-        """Create a calendar event after validation."""
-        start, end = self._parse_event_window(
-            start_raw=payload.start_date,
-            end_raw=payload.end_date,
-        )
-        if self._events.get_by_title_on_start_date(payload.title, start):
-            raise ConflictError(
-                "An event with this title already exists on the same start date.",
-                code="EVENT_TITLE_EXISTS",
+        """Create a calendar event after validation (audited; actor = created_by_id)."""
+        with audit_scope(
+            self._audit,
+            user_id=created_by_id,
+            action=f"Created event {payload.title}",
+            action_type="Create",
+        ) as audit:
+            start, end = self._parse_event_window(
+                start_raw=payload.start_date,
+                end_raw=payload.end_date,
             )
+            if self._events.get_by_title_on_start_date(payload.title, start):
+                raise ConflictError(
+                    "An event with this title already exists on the same start date.",
+                    code="EVENT_TITLE_EXISTS",
+                )
 
-        event = CalendarEvent(
-            title=payload.title,
-            start_date=start,
-            end_date=end,
-            description=payload.description,
-            campaign_code=payload.campaign_code,
-            cost=payload.cost,
-            created_by_id=created_by_id,
-            is_active=True,
-        )
-        return self._events.create(event)
+            event = CalendarEvent(
+                title=payload.title,
+                start_date=start,
+                end_date=end,
+                description=payload.description,
+                campaign_code=payload.campaign_code,
+                cost=payload.cost,
+                created_by_id=created_by_id,
+                is_active=True,
+            )
+            audit.stage()
+            return self._events.create(event)
 
     def get_event(self, event_id: uuid.UUID) -> CalendarEvent:
         """Return one active event or raise not found."""
@@ -78,11 +91,9 @@ class CalendarEventService:
 
     def list_events(self, query: EventListQuery) -> tuple[list[CalendarEvent], int]:
         """List events with optional overlap filters and pagination."""
-        range_start, range_end = query.parsed_range()
         sort_desc = query.sort in {"start_date", "end_date", "created_at"}
         return self._events.list_active(
-            range_start=range_start,
-            range_end=range_end,
+            bounds=query.parsed_bounds(),
             search=query.search,
             offset=query.offset,
             limit=query.limit,
@@ -90,8 +101,26 @@ class CalendarEventService:
             sort_desc=sort_desc,
         )
 
-    def update_event(self, event_id: uuid.UUID, payload: EventUpdateRequest) -> CalendarEvent:
-        """Update an event or raise not found."""
+    def update_event(
+        self,
+        event_id: uuid.UUID,
+        payload: EventUpdateRequest,
+        *,
+        actor_user_id: uuid.UUID | None = None,
+    ) -> CalendarEvent:
+        """Update an event or raise not found (audited)."""
+        with audit_scope(
+            self._audit,
+            user_id=actor_user_id,
+            action=f"Updated event {payload.title or event_id}",
+            action_type="Update",
+        ) as audit:
+            event = self._update_event(event_id, payload)
+            audit.stage(f"Updated event {event.title}")
+            return self._events.save(event)
+
+    def _update_event(self, event_id: uuid.UUID, payload: EventUpdateRequest) -> CalendarEvent:
+        """Apply validated changes to the event (not yet committed)."""
         event = self._events.get_by_id(event_id)
         if event is None:
             raise NotFoundError("Event not found.", code="EVENT_NOT_FOUND")
@@ -132,12 +161,23 @@ class CalendarEventService:
             event.campaign_code = payload.campaign_code
         if payload.cost is not None:
             event.cost = payload.cost
+        return event
 
-        return self._events.save(event)
-
-    def delete_event(self, event_id: uuid.UUID) -> None:
-        """Soft-delete an event."""
-        event = self._events.get_by_id(event_id)
-        if event is None:
-            raise NotFoundError("Event not found.", code="EVENT_NOT_FOUND")
-        self._events.soft_delete(event)
+    def delete_event(
+        self,
+        event_id: uuid.UUID,
+        *,
+        actor_user_id: uuid.UUID | None = None,
+    ) -> None:
+        """Soft-delete an event (audited)."""
+        with audit_scope(
+            self._audit,
+            user_id=actor_user_id,
+            action=f"Deleted event {event_id}",
+            action_type="Delete",
+        ) as audit:
+            event = self._events.get_by_id(event_id)
+            if event is None:
+                raise NotFoundError("Event not found.", code="EVENT_NOT_FOUND")
+            audit.stage(f"Deleted event {event.title}")
+            self._events.soft_delete(event)

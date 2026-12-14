@@ -17,6 +17,7 @@ from app.schemas.marketing_team_member_profile import (
     ProfileUpdateRequest,
     ProfileUpdateSuccessResponse,
 )
+from app.services.auth_service import AuthService
 from app.services.user_profile_service import UserProfileService
 
 router = APIRouter(
@@ -45,8 +46,10 @@ def get_profile_service(db: Annotated[Session, Depends(get_db)]) -> UserProfileS
     summary="Update my profile",
     description=(
         "Updates the authenticated user's profile (first name, last name, email, "
-        "phone number, bio). Figma fields `unrecognized_field` and `unrecognized_fields` "
-        "are accepted and ignored."
+        "phone number, bio). Emails are stored lowercase. Changing the email requires "
+        "`current_password` (400 `CURRENT_PASSWORD_REQUIRED` / `INVALID_CURRENT_PASSWORD`); "
+        "a duplicate email returns 409. Figma fields `unrecognized_field` and "
+        "`unrecognized_fields` are accepted and ignored."
     ),
     responses=_ERROR_RESPONSES,
 )
@@ -69,12 +72,14 @@ def update_profile(
     status_code=status.HTTP_200_OK,
     summary="Change my password",
     description=(
-        "Changes the authenticated user's password. Requires the current password, "
-        "a strong new password, and confirmation that matches the new password."
+        "Changes the authenticated user's password. Requires the current password "
+        "(wrong value: 400 `INVALID_CURRENT_PASSWORD`), a strong new password (max 72 "
+        "bytes), and a matching confirmation. All previously issued tokens are revoked; "
+        "`data` contains a fresh access/refresh token pair."
     ),
     responses={
         400: _ERROR_RESPONSES[400],
-        401: _ERROR_RESPONSES[401],
+        401: _ERROR_RESPONSES[401],  # missing/invalid token only
         422: _ERROR_RESPONSES[422],
         500: _ERROR_RESPONSES[500],
     },
@@ -83,10 +88,11 @@ def change_password(
     body: PasswordChangeRequest,
     current_user: Annotated[User, Depends(get_current_user)],
     service: Annotated[UserProfileService, Depends(get_profile_service)],
+    db: Annotated[Session, Depends(get_db)],
 ) -> PasswordChangeSuccessResponse:
-    """Change the current user's password."""
-    service.change_password(current_user, body)
+    """Change the current user's password and return a fresh token pair."""
+    updated = service.change_password(current_user, body)
     return PasswordChangeSuccessResponse(
         message="Password changed successfully.",
-        data=None,
+        data=AuthService(UserRepository(db)).issue_tokens(updated),
     )

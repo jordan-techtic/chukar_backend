@@ -9,7 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
 from sqlalchemy.orm import Session
 
-from app.core.security import decode_token
+from app.core.security import ACCESS_TOKEN_TYPE, decode_token
 from app.db.session import get_db
 from app.exceptions.domain import ForbiddenError, UnauthorizedError
 from app.models.user import User, UserRole
@@ -34,7 +34,13 @@ def get_token_payload(
 def get_current_principal(
     payload: Annotated[dict[str, Any], Depends(get_token_payload)],
 ) -> AuthenticatedPrincipal:
-    """Return the authenticated principal from JWT claims."""
+    """Return the authenticated principal from JWT claims.
+
+    Only ``type == "access"`` tokens are accepted (refresh tokens are rejected), and the
+    token must carry an integer ``ver`` (token_version) claim.
+    """
+    if payload.get("type") != ACCESS_TOKEN_TYPE:
+        raise UnauthorizedError("Invalid access token.")
     subject = payload.get("sub")
     if not subject:
         raise UnauthorizedError("Invalid access token subject.")
@@ -42,17 +48,26 @@ def get_current_principal(
         user_id = uuid.UUID(str(subject))
     except ValueError as exc:
         raise UnauthorizedError("Invalid access token subject.") from exc
-    return AuthenticatedPrincipal(user_id=user_id, token_type=str(payload.get("type", "access")))
+    version = payload.get("ver")
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise UnauthorizedError("Invalid access token.")
+    return AuthenticatedPrincipal(
+        user_id=user_id,
+        token_type=ACCESS_TOKEN_TYPE,
+        token_version=version,
+    )
 
 
 def get_current_user(
     principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
     db: Annotated[Session, Depends(get_db)],
 ) -> User:
-    """Load the authenticated user from the database."""
+    """Load the authenticated, active user and reject revoked (old token_version) tokens."""
     user = UserRepository(db).get_by_id(principal.user_id)
     if user is None or not user.is_active:
         raise UnauthorizedError("User account is not active.")
+    if principal.token_version != user.token_version:
+        raise UnauthorizedError("Access token has been revoked.")
     return user
 
 
@@ -70,21 +85,22 @@ def require_role(*allowed_roles: UserRole) -> Callable[..., User]:
 
 
 def require_roles(*allowed_roles: str) -> Callable[..., AuthenticatedPrincipal]:
-    """Legacy principal-only role check (prefer require_role with User)."""
+    """Legacy principal-only role check (prefer require_role with User).
+
+    Goes through ``get_current_user`` so inactive users and revoked tokens are rejected.
+    """
 
     def _dependency(
         principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
-        db: Annotated[Session, Depends(get_db)],
+        user: Annotated[User, Depends(get_current_user)],
     ) -> AuthenticatedPrincipal:
-        if not allowed_roles:
-            return principal
-        user = UserRepository(db).get_by_id(principal.user_id)
-        if user is None or user.role not in allowed_roles:
+        if allowed_roles and user.role not in allowed_roles:
             raise ForbiddenError("Forbidden for this role.")
         return AuthenticatedPrincipal(
             user_id=principal.user_id,
             token_type=principal.token_type,
-            role=user.role if user else None,
+            role=user.role,
+            token_version=principal.token_version,
         )
 
     return _dependency

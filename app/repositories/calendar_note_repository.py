@@ -1,11 +1,14 @@
 """Calendar note persistence queries."""
 
 import uuid
+from collections.abc import Iterable
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.calendar_note import CalendarNote
+from app.models.user import User
+from app.utils.like import LIKE_ESCAPE_CHAR, like_contains_pattern
 
 
 class CalendarNoteRepository:
@@ -65,12 +68,12 @@ class CalendarNoteRepository:
     ) -> tuple[list[CalendarNote], int]:
         """Return paginated active notes and total count."""
         filters = [CalendarNote.is_active.is_(True)]
-        if search:
-            term = f"%{search.strip()}%"
+        if search and search.strip():
+            pattern = like_contains_pattern(search)
             filters.append(
                 or_(
-                    CalendarNote.title.ilike(term),
-                    CalendarNote.content.ilike(term),
+                    CalendarNote.title.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+                    CalendarNote.content.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
                 )
             )
 
@@ -86,3 +89,10 @@ class CalendarNoteRepository:
         )
         rows = list(self._db.scalars(stmt).all())
         return rows, total
+    def get_authors_by_ids(self, user_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, User]:
+        """Load note authors in a single ``IN`` query (avoids N+1 per note)."""
+        ids = {user_id for user_id in user_ids if user_id is not None}
+        if not ids:
+            return {}
+        stmt = select(User).where(User.id.in_(ids))
+        return {user.id: user for user in self._db.scalars(stmt)}

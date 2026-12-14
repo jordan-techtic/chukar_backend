@@ -1,13 +1,24 @@
 """Social post API schemas."""
 
-from typing import Self
+from typing import Annotated, Self
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    UrlConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.models.social_post import SocialPost
 from app.schemas.common import ApiSuccessResponse
 from app.schemas.frontend_compat import FrontendUiFields
 from app.utils.datetime_parse import format_iso_datetime, parse_iso_datetime
+
+# social_posts.image_url is String(2048); HttpUrl alone allows ~2083 chars.
+ImageUrl = Annotated[HttpUrl, UrlConstraints(max_length=2048)]
 
 
 class SocialPostCreateRequest(BaseModel):
@@ -46,7 +57,7 @@ class SocialPostCreateRequest(BaseModel):
         description="Event datetime in ISO 8601 format.",
         examples=["2023-09-01T00:00:00Z"],
     )
-    image_url: HttpUrl | None = Field(
+    image_url: ImageUrl | None = Field(
         default=None,
         description="Optional cover image URL.",
         examples=["https://example.com/image.jpg"],
@@ -91,7 +102,7 @@ class SocialPostUpdateRequest(BaseModel):
         ...,
         description="Event datetime in ISO 8601 format.",
     )
-    image_url: HttpUrl | None = Field(default=None, description="Optional cover image URL.")
+    image_url: ImageUrl | None = Field(default=None, description="Optional cover image URL.")
 
     @field_validator("title", "content", mode="before")
     @classmethod

@@ -39,7 +39,9 @@ AuthenticatedUser = Annotated[User, Depends(get_current_user)]
 _ERROR_RESPONSES: dict[int, dict] = {
     400: {
         "model": ApiErrorResponse,
-        "description": "Invalid activity type, end date, or date range format.",
+        "description": (
+            "Create-activity-popup (CF-315) only: invalid activity type or end_date format."
+        ),
     },
     401: {"model": ApiErrorResponse, "description": "Missing or invalid credentials."},
     403: {"model": ApiErrorResponse, "description": "Forbidden for non marketing-team-member."},
@@ -48,7 +50,13 @@ _ERROR_RESPONSES: dict[int, dict] = {
         "model": ApiErrorResponse,
         "description": "Duplicate activity name, title, or campaign code.",
     },
-    422: {"model": ApiErrorResponse, "description": "Request validation failed."},
+    422: {
+        "model": ApiErrorResponse,
+        "description": (
+            "Request validation failed (missing/too long fields, invalid date_range or "
+            "date, invalid activity type outside the CF-315 popup)."
+        ),
+    },
     500: {"model": ApiErrorResponse, "description": "Unexpected server error."},
 }
 
@@ -133,8 +141,13 @@ def get_activity(
     description=(
         "Creates a marketing activity. Supports the manage-activity contract "
         "(`activity_name`, `activity_type`, optional `notes`), monthly-calendar contract "
-        "(`name`, `date_range`), create-activity-popup (`end_date`, `description`), and "
-        "annual-calendar variants. Duplicate `activity_name` returns 409 where applicable."
+        "(`name`, `date_range`), create-activity-popup (`activity_name`, `activity_type`, "
+        "`description`, `end_date`), event popup (`event_title`, `event_subtitle`, "
+        "`activity_type`), and annual-calendar (`title`, `date`) / campaign "
+        "(`campaign_code`, `title`) variants. `activity_type` must be an active "
+        "activity type or a built-in type. Active activities are unique on "
+        "(`activity_name`, `end_date`), (`event_title`, `end_date`) and `campaign_code`; "
+        "duplicates return 409."
     ),
     responses=_ERROR_RESPONSES,
 )
@@ -158,8 +171,9 @@ def create_activity(
     summary="Update a marketing activity",
     description=(
         "Updates an activity by id using manage-activity fields "
-        "(`activity_name`, `activity_type`, optional `notes`) or monthly-calendar fields "
-        "(`name`, `date_range`, optional `description`)."
+        "(`activity_name`, `activity_type`, optional `notes`), monthly-calendar fields "
+        "(`name`, `date_range`, optional `description`), or annual-calendar fields "
+        "(any of `title`, `description`, `date`). Duplicates return 409."
     ),
     responses=_ERROR_RESPONSES,
 )

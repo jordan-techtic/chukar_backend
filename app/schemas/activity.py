@@ -1,15 +1,35 @@
-"""Marketing activity API schemas."""
+"""Marketing activity API schemas.
+
+Request length limits never exceed the DB column the value is stored in
+(``app/models/activity.py``): ``activity_name`` / ``date_range`` String(120),
+``event_title`` / ``event_subtitle`` String(100), ``activity_type`` String(64),
+``campaign_code`` String(50), ``description`` Text. ``event_title`` is derived from the
+activity name when omitted, so a name longer than 100 characters requires an explicit
+``event_title`` (422 otherwise) — titles are never silently truncated.
+
+Response DTOs deliberately carry no length/pattern constraints so that any stored row
+can always be serialized.
+"""
 
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from app.models.activity import Activity
 from app.schemas.common import ApiSuccessResponse
 from app.schemas.frontend_compat import FrontendUiFields
 from app.schemas.pagination import PageMeta
 from app.utils.date_range import validate_date_range_format
-from app.utils.datetime_parse import format_iso_datetime
+from app.utils.datetime_parse import format_iso_datetime, parse_iso_datetime
+
+ACTIVITY_NAME_MAX_LENGTH = 120
+EVENT_TITLE_MAX_LENGTH = 100
+EVENT_SUBTITLE_MAX_LENGTH = 100
+ACTIVITY_TYPE_MAX_LENGTH = 64
+CAMPAIGN_CODE_MAX_LENGTH = 50
+DATE_RANGE_MAX_LENGTH = 120
+DESCRIPTION_MAX_LENGTH = 500
+NOTES_MAX_LENGTH = 2000
 
 ALLOWED_ACTIVITY_TYPES: frozenset[str] = frozenset(
     {
@@ -30,13 +50,89 @@ MANAGE_ACTIVITY_TYPES: frozenset[str] = frozenset(
     }
 )
 
+# Built-in activity types accepted on every create/update path, in addition to the
+# active rows of the configurable ``activity_types`` table (see ActivityService).
+BUILTIN_ACTIVITY_TYPES: frozenset[str] = ALLOWED_ACTIVITY_TYPES | MANAGE_ACTIVITY_TYPES
+
+DEFAULT_ACTIVITY_TYPE = "Event"
+
 ALLOWED_ACTIVITY_SORT_FIELDS: frozenset[str] = frozenset(
     {"name", "date_range", "end_date", "created_at"},
 )
 
+ActivityCreateContract = Literal[
+    "campaign",
+    "annual",
+    "calendar",
+    "event_popup",
+    "manage",
+    "popup",
+]
+ActivityUpdateContract = Literal["calendar", "manage", "annual"]
+
+_STRIPPED_FIELDS = (
+    "name",
+    "title",
+    "activity_name",
+    "activity_type",
+    "event_title",
+    "event_subtitle",
+    "date_range",
+    "campaign_code",
+    "date",
+    "end_date",
+)
+
+
+def _strip(value: object) -> object:
+    if isinstance(value, str):
+        return value.strip()
+    return value
+
+
+def _resolve_event_title(name: str, explicit: str | None, *, field: str) -> str:
+    """Return the event title, derived from ``name`` when not supplied explicitly."""
+    if explicit:
+        return explicit
+    if len(name) > EVENT_TITLE_MAX_LENGTH:
+        raise ValueError(
+            f"{field} is longer than {EVENT_TITLE_MAX_LENGTH} characters; provide an "
+            f"event_title of at most {EVENT_TITLE_MAX_LENGTH} characters.",
+        )
+    return name
+
+
+def _check_iso_date(value: str | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        parse_iso_datetime(value)
+    except ValueError as exc:
+        raise ValueError("date must be an ISO 8601 date or datetime.") from exc
+    return value
+
+
+def _check_date_range(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return validate_date_range_format(value)
+
 
 class ActivityCreateRequest(BaseModel):
-    """POST /marketing-team-member/activities body (popup + monthly calendar)."""
+    """POST /marketing-team-member/activities body (all supported screen contracts).
+
+    Contract precedence (first match wins):
+
+    1. ``campaign``: ``campaign_code`` + ``title`` (no date fields).
+    2. ``annual`` (CF-313): ``title`` + ``date``.
+    3. ``calendar`` (CF-311): ``name`` + ``date_range``.
+    4. ``event_popup`` (CF-315 second contract): ``event_title`` + ``event_subtitle`` +
+       ``activity_type`` (no ``activity_name``); optional ``end_date``/``description``.
+    5. ``manage`` (CF-318): ``activity_name`` + ``activity_type`` (no ``end_date``);
+       optional ``notes`` (``description`` is accepted as an alias).
+    6. ``popup`` (CF-315): ``activity_name`` + ``activity_type`` + ``description`` +
+       ``end_date``.
+    """
 
     model_config = ConfigDict(
         extra="ignore",
@@ -65,6 +161,11 @@ class ActivityCreateRequest(BaseModel):
                     "full_name": "Jane Doe",
                 },
                 {
+                    "event_title": "Spring Launch",
+                    "event_subtitle": "Q2 kickoff",
+                    "activity_type": "Blog",
+                },
+                {
                     "activity_name": "Q4 Newsletter",
                     "activity_type": "Email send",
                     "notes": "Send email to subscribers",
@@ -76,8 +177,8 @@ class ActivityCreateRequest(BaseModel):
     title: str | None = Field(
         default=None,
         min_length=1,
-        max_length=255,
-        description="Annual calendar activity title.",
+        max_length=EVENT_TITLE_MAX_LENGTH,
+        description="Annual calendar / campaign activity title (stored as event_title).",
         examples=["Great Prosser Balloon Rally"],
     )
     date: str | None = Field(
@@ -88,44 +189,49 @@ class ActivityCreateRequest(BaseModel):
     campaign_code: str | None = Field(
         default=None,
         min_length=1,
-        max_length=50,
-        description="Unique campaign code (required for campaign contract).",
+        max_length=CAMPAIGN_CODE_MAX_LENGTH,
+        description="Unique campaign code (required for campaign contract; optional otherwise).",
         examples=["C3-M9-Y26"],
     )
     name: str | None = Field(
         default=None,
         min_length=1,
-        max_length=120,
+        max_length=ACTIVITY_NAME_MAX_LENGTH,
         description="Calendar activity name (monthly profile menu contract).",
         examples=["Great Prosser Balloon Rally"],
     )
     date_range: str | None = Field(
         default=None,
         min_length=1,
-        max_length=120,
-        description="Display date range label (e.g. Sep 1 - 30).",
+        max_length=DATE_RANGE_MAX_LENGTH,
+        description=(
+            "Display date range label: 'Sep 1 - 30', 'Sep 28 - Oct 3', 'Dec 28 - Jan 3', "
+            "'Sep 1 - 30, 2026' or ISO 'YYYY-MM-DD'. Without a year, the nearest "
+            "upcoming occurrence (not yet ended, UTC) is used."
+        ),
         examples=["Sep 1 - 30"],
     )
     activity_name: str | None = Field(
         default=None,
         min_length=1,
-        max_length=120,
-        description="Display name (create-activity-popup contract).",
+        max_length=ACTIVITY_NAME_MAX_LENGTH,
+        description="Display name (create-activity-popup / manage-activity contracts).",
         examples=["Activity Name"],
     )
     activity_type: str | None = Field(
         default=None,
         min_length=1,
-        max_length=64,
+        max_length=ACTIVITY_TYPE_MAX_LENGTH,
         description=(
-            "Type of activity. Allowed values: Blog, Event, Offers and Campaigns, "
-            "Stories and Sends, Seasonal Priorities."
+            "Type of activity: an active activity_types entry or a built-in type "
+            "(Blog, Event, Offers and Campaigns, Stories and Sends, Seasonal Priorities, "
+            "Blog post, Email send, SMS send, Social post)."
         ),
         examples=["Blog"],
     )
     description: str | None = Field(
         default=None,
-        max_length=500,
+        max_length=DESCRIPTION_MAX_LENGTH,
         description="Activity description.",
         examples=["Describe key objectives, milestones and channels..."],
     )
@@ -143,116 +249,146 @@ class ActivityCreateRequest(BaseModel):
     event_title: str | None = Field(
         default=None,
         min_length=1,
-        max_length=100,
-        description="Calendar event title; defaults to activity_name when omitted.",
+        max_length=EVENT_TITLE_MAX_LENGTH,
+        description=(
+            "Calendar event title; defaults to the activity name when omitted "
+            "(required when the name exceeds 100 characters)."
+        ),
         examples=["Activity Name"],
     )
     event_subtitle: str | None = Field(
         default=None,
-        max_length=100,
-        description="Optional subtitle shown with the event title.",
+        max_length=EVENT_SUBTITLE_MAX_LENGTH,
+        description="Subtitle shown with the event title (required for the event popup).",
         examples=["Q4 launch"],
     )
     notes: str | None = Field(
         default=None,
-        max_length=2000,
+        max_length=NOTES_MAX_LENGTH,
         description="Optional notes for manage-activity screen (Email subject or audience notes).",
         examples=["Send email to subscribers"],
     )
 
-    @field_validator(
-        "name",
-        "title",
-        "activity_name",
-        "event_title",
-        "event_subtitle",
-        "date_range",
-        "campaign_code",
-        mode="before",
-    )
+    @field_validator(*_STRIPPED_FIELDS, mode="before")
     @classmethod
     def strip_strings(cls, value: object) -> object:
         """Trim string inputs."""
-        if isinstance(value, str):
-            return value.strip()
-        return value
+        return _strip(value)
+
+    @field_validator("date_range")
+    @classmethod
+    def check_date_range(cls, value: str | None) -> str | None:
+        """Strictly parse date_range (422 on invalid input)."""
+        return _check_date_range(value)
+
+    @field_validator("date")
+    @classmethod
+    def check_date(cls, value: str | None) -> str | None:
+        """Require an ISO 8601 date/datetime."""
+        return _check_iso_date(value)
+
+    _contract: ActivityCreateContract | None = PrivateAttr(default=None)
+
+    def contract(self) -> ActivityCreateContract:
+        """
+        Return which screen contract this payload uses.
+
+        Detected once on the raw input (before derived fields such as ``activity_name``
+        are filled in) and cached, so the service dispatches on the same contract the
+        validator checked.
+        """
+        if self._contract is not None:
+            return self._contract
+        return self._detect_contract()
+
+    def _detect_contract(self) -> ActivityCreateContract:
+        if self.is_campaign_contract():
+            return "campaign"
+        if self.is_annual_date_contract():
+            return "annual"
+        if self.is_calendar_contract():
+            return "calendar"
+        if self.is_event_popup_contract():
+            return "event_popup"
+        if self.is_manage_activity_contract():
+            return "manage"
+        return "popup"
 
     @model_validator(mode="after")
     def normalize_contract(self) -> Self:
-        """Normalize popup vs monthly-calendar request shapes."""
-        if self.is_campaign_contract():
-            if not self.title:
-                raise ValueError("title is required.")
-            if not self.campaign_code:
-                raise ValueError("campaign_code is required.")
-            if self.description is None:
-                object.__setattr__(self, "description", "")
-            if not self.activity_type:
-                object.__setattr__(self, "activity_type", "Event")
-            object.__setattr__(self, "activity_name", self.title[:120])
-            object.__setattr__(self, "event_title", self.title[:100])
-            if self.event_subtitle is None:
-                object.__setattr__(self, "event_subtitle", "")
-            return self
+        """Validate required fields per contract and fill derived fields."""
+        contract = self._detect_contract()
+        self._contract = contract
 
-        if self.is_annual_date_contract():
+        if contract in ("campaign", "annual"):
             if not self.title:
                 raise ValueError("title is required.")
-            if not self.date:
+            if contract == "campaign" and not self.campaign_code:
+                raise ValueError("campaign_code is required.")
+            if contract == "annual" and not self.date:
                 raise ValueError("date is required.")
             if self.description is None:
                 object.__setattr__(self, "description", "")
-            if not self.activity_type:
-                object.__setattr__(self, "activity_type", "Event")
-            object.__setattr__(self, "activity_name", self.title[:120])
-            object.__setattr__(self, "event_title", self.title[:100])
-            if self.event_subtitle is None:
-                object.__setattr__(self, "event_subtitle", "")
-            return self
+            object.__setattr__(self, "activity_name", self.title)
+            object.__setattr__(self, "event_title", self.event_title or self.title)
 
-        if self.is_calendar_contract():
+        elif contract == "calendar":
             if not self.name:
                 raise ValueError("name is required.")
             if not self.date_range:
                 raise ValueError("date_range is required.")
-            try:
-                validate_date_range_format(self.date_range)
-            except ValueError as exc:
-                raise ValueError(str(exc)) from exc
             object.__setattr__(self, "activity_name", self.name)
+            object.__setattr__(
+                self,
+                "event_title",
+                _resolve_event_title(self.name, self.event_title, field="name"),
+            )
             if self.description is None:
                 object.__setattr__(self, "description", "")
-            if not self.activity_type:
-                object.__setattr__(self, "activity_type", "Event")
-            if not self.event_title:
-                object.__setattr__(self, "event_title", self.name)
-            if self.event_subtitle is None:
-                object.__setattr__(self, "event_subtitle", "")
-            return self
 
-        if self.is_manage_activity_contract():
+        elif contract == "event_popup":
+            event_title = self.event_title or ""
+            if not event_title:
+                raise ValueError("event_title is required.")
+            if not self.event_subtitle:
+                raise ValueError("event_subtitle is required.")
+            if not self.activity_type:
+                raise ValueError("activity_type is required.")
+            object.__setattr__(self, "activity_name", event_title)
+            if self.description is None:
+                object.__setattr__(self, "description", "")
+
+        elif contract == "manage":
             if not self.activity_name:
                 raise ValueError("activity_name is required.")
             if not self.activity_type:
                 raise ValueError("activity_type is required.")
-            notes_value = self.notes if self.notes is not None else ""
-            object.__setattr__(self, "notes", notes_value)
-            object.__setattr__(self, "description", notes_value)
-            object.__setattr__(self, "event_title", self.activity_name[:100])
-            if self.event_subtitle is None:
-                object.__setattr__(self, "event_subtitle", "")
-            return self
+            # `notes` is the manage-screen field; `description` is accepted as an alias
+            # and must not be overwritten with "" when notes are omitted.
+            text = self.notes if self.notes is not None else (self.description or "")
+            object.__setattr__(self, "notes", text)
+            object.__setattr__(self, "description", text)
+            object.__setattr__(
+                self,
+                "event_title",
+                _resolve_event_title(self.activity_name, self.event_title, field="activity_name"),
+            )
 
-        if not self.activity_name:
-            raise ValueError("activity_name is required.")
-        if not self.activity_type:
-            raise ValueError("activity_type is required.")
-        if not self.description:
-            raise ValueError("description is required.")
-        if not self.end_date:
-            raise ValueError("end_date is required.")
-        if not self.event_title:
-            object.__setattr__(self, "event_title", self.activity_name)
+        else:
+            if not self.activity_name:
+                raise ValueError("activity_name is required.")
+            if not self.activity_type:
+                raise ValueError("activity_type is required.")
+            if not self.description:
+                raise ValueError("description is required.")
+            if not self.end_date:
+                raise ValueError("end_date is required.")
+            object.__setattr__(
+                self,
+                "event_title",
+                _resolve_event_title(self.activity_name, self.event_title, field="activity_name"),
+            )
+
         if self.event_subtitle is None:
             object.__setattr__(self, "event_subtitle", "")
         return self
@@ -274,6 +410,18 @@ class ActivityCreateRequest(BaseModel):
             and self.date is None
         )
 
+    def is_event_popup_contract(self) -> bool:
+        """True for the CF-315 event_title / event_subtitle / activity_type payload."""
+        return (
+            self.event_title is not None
+            and self.activity_name is None
+            and self.name is None
+            and self.title is None
+            and self.date_range is None
+            and self.date is None
+            and self.campaign_code is None
+        )
+
     def is_manage_activity_contract(self) -> bool:
         """True for manage-activity screen create payload."""
         return (
@@ -289,7 +437,16 @@ class ActivityCreateRequest(BaseModel):
 
 
 class ActivityUpdateRequest(BaseModel):
-    """PUT /marketing-team-member/activities/{id} body."""
+    """PUT /marketing-team-member/activities/{id} body.
+
+    Contracts (first match wins):
+
+    * ``calendar`` (CF-311): ``name`` + ``date_range`` [+ ``description``].
+    * ``manage`` (CF-318): ``activity_name`` + ``activity_type`` [+ ``notes``/``description``].
+    * ``annual`` (CF-313): any of ``title``, ``description``, ``date`` (all optional).
+
+    ``event_title`` and ``activity_type`` are optional on every contract.
+    """
 
     model_config = ConfigDict(
         extra="ignore",
@@ -305,6 +462,11 @@ class ActivityUpdateRequest(BaseModel):
                     "date_range": "Sep 14 - 30",
                     "description": "Updated",
                 },
+                {
+                    "title": "Great Prosser Balloon Rally",
+                    "description": "Updated",
+                    "date": "2023-09-01T00:00:00Z",
+                },
             ]
         },
     )
@@ -312,41 +474,59 @@ class ActivityUpdateRequest(BaseModel):
     activity_name: str | None = Field(
         default=None,
         min_length=1,
-        max_length=120,
+        max_length=ACTIVITY_NAME_MAX_LENGTH,
         description="Updated activity name (manage-activity contract).",
         examples=["Q4 Newsletter"],
     )
     activity_type: str | None = Field(
         default=None,
         min_length=1,
-        max_length=64,
-        description="Updated activity type (manage-activity contract).",
+        max_length=ACTIVITY_TYPE_MAX_LENGTH,
+        description="Updated activity type (required for manage-activity contract).",
         examples=["Email send"],
     )
     notes: str | None = Field(
         default=None,
-        max_length=2000,
+        max_length=NOTES_MAX_LENGTH,
         description="Updated notes (manage-activity contract).",
         examples=["Updated audience notes"],
     )
     name: str | None = Field(
         default=None,
         min_length=1,
-        max_length=120,
+        max_length=ACTIVITY_NAME_MAX_LENGTH,
         description="Updated activity name (monthly calendar contract).",
         examples=["Great Prosser Balloon Rally"],
     )
     date_range: str | None = Field(
         default=None,
         min_length=1,
-        max_length=120,
+        max_length=DATE_RANGE_MAX_LENGTH,
         description="Updated display date range (monthly calendar contract).",
         examples=["Sep 14 - 30"],
     )
     description: str | None = Field(
         default=None,
-        max_length=500,
-        description="Optional updated description (monthly calendar contract).",
+        max_length=DESCRIPTION_MAX_LENGTH,
+        description="Optional updated description.",
+    )
+    title: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=EVENT_TITLE_MAX_LENGTH,
+        description="Updated title (annual calendar contract).",
+        examples=["Great Prosser Balloon Rally"],
+    )
+    date: str | None = Field(
+        default=None,
+        description="Updated activity date in ISO 8601 (annual calendar contract).",
+        examples=["2023-09-01T00:00:00Z"],
+    )
+    event_title: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=EVENT_TITLE_MAX_LENGTH,
+        description="Updated event title; defaults to the new name when omitted.",
     )
 
     @field_validator(
@@ -354,37 +534,74 @@ class ActivityUpdateRequest(BaseModel):
         "activity_type",
         "name",
         "date_range",
+        "title",
+        "date",
+        "event_title",
         mode="before",
     )
     @classmethod
     def strip_fields(cls, value: object) -> object:
         """Trim inputs."""
-        if isinstance(value, str):
-            return value.strip()
-        return value
+        return _strip(value)
+
+    @field_validator("date_range")
+    @classmethod
+    def check_date_range(cls, value: str | None) -> str | None:
+        """Strictly parse date_range (422 on invalid input)."""
+        return _check_date_range(value)
+
+    @field_validator("date")
+    @classmethod
+    def check_date(cls, value: str | None) -> str | None:
+        """Require an ISO 8601 date/datetime."""
+        return _check_iso_date(value)
+
+    def contract(self) -> ActivityUpdateContract | None:
+        """Return which update contract this payload uses (None when undetermined)."""
+        if self.is_calendar_update():
+            return "calendar"
+        if self.is_manage_update():
+            return "manage"
+        if self.is_annual_update():
+            return "annual"
+        return None
 
     @model_validator(mode="after")
     def validate_contract(self) -> Self:
-        """Require either manage-activity or monthly-calendar update fields."""
-        if self.is_calendar_update():
+        """Require the fields of one update contract and derive event_title."""
+        contract = self.contract()
+        if contract == "calendar":
             if not self.name:
                 raise ValueError("name is required.")
             if not self.date_range:
                 raise ValueError("date_range is required.")
-            try:
-                validate_date_range_format(self.date_range)
-            except ValueError as exc:
-                raise ValueError(str(exc)) from exc
+            object.__setattr__(
+                self,
+                "event_title",
+                _resolve_event_title(self.name, self.event_title, field="name"),
+            )
             return self
 
-        if self.activity_name is not None:
+        if contract == "manage":
+            if not self.activity_name:
+                raise ValueError("activity_name is required.")
             if not self.activity_type:
                 raise ValueError("activity_type is required.")
+            object.__setattr__(
+                self,
+                "event_title",
+                _resolve_event_title(self.activity_name, self.event_title, field="activity_name"),
+            )
+            return self
+
+        if contract == "annual":
+            if self.title is not None and self.event_title is None:
+                object.__setattr__(self, "event_title", self.title)
             return self
 
         raise ValueError(
-            "Provide manage-activity fields (activity_name, activity_type) "
-            "or calendar fields (name, date_range).",
+            "Provide manage-activity fields (activity_name, activity_type), "
+            "calendar fields (name, date_range), or annual fields (title, description, date).",
         )
 
     def is_calendar_update(self) -> bool:
@@ -394,6 +611,17 @@ class ActivityUpdateRequest(BaseModel):
     def is_manage_update(self) -> bool:
         """True when updating via manage-activity contract."""
         return self.activity_name is not None and not self.is_calendar_update()
+
+    def is_annual_update(self) -> bool:
+        """True when updating via the annual calendar contract (CF-313)."""
+        return (
+            not self.is_calendar_update()
+            and self.activity_name is None
+            and any(
+                value is not None
+                for value in (self.title, self.date, self.description, self.event_title)
+            )
+        )
 
 
 class ActivityListQuery(BaseModel):
@@ -427,12 +655,12 @@ class ActivityData(FrontendUiFields):
         examples=["Great Prosser Balloon Rally"],
     )
     date_range: str = Field(..., description="Display date range label.", examples=["Sep 1 - 30"])
-    activity_name: str = Field(..., min_length=1, max_length=120)
-    activity_type: str = Field(..., description="One of the allowed activity types.")
-    description: str = Field(..., max_length=500)
+    activity_name: str = Field(..., description="Activity display name.")
+    activity_type: str = Field(..., description="Activity type name.")
+    description: str = Field(..., description="Activity description.")
     end_date: str = Field(..., description="End date YYYY-MM-DD.")
-    event_title: str = Field(..., min_length=1, max_length=100)
-    event_subtitle: str = Field(..., max_length=100)
+    event_title: str = Field(..., description="Calendar event title.")
+    event_subtitle: str = Field(..., description="Calendar event subtitle.")
     title: str = Field(..., description="Alias of event_title for calendar UI.")
     date: str | None = Field(
         default=None,

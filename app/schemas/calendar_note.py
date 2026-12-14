@@ -190,7 +190,11 @@ class MarketingNoteUpdateRequest(BaseModel):
 class MarketingNoteListQuery(BaseModel):
     """Query parameters for listing marketing notes."""
 
-    search: str | None = Field(default=None, description="Search title and description.")
+    search: str | None = Field(
+        default=None,
+        max_length=100,
+        description="Search title and description (max 100 characters).",
+    )
     page: int = Field(default=1, ge=1, description="Page number (1-based).")
     limit: int = Field(default=20, ge=1, le=100, description="Page size (max 100).")
 

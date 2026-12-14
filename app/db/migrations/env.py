@@ -4,10 +4,11 @@ from logging.config import fileConfig
 from pathlib import Path
 
 from alembic import context
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import create_engine, pool
 
 import app.models  # noqa: F401 — register metadata
-from app.core.config import Settings, get_settings
 from app.db.base import Base
 
 config = context.config
@@ -26,27 +27,49 @@ def _project_root() -> Path:
 
 
 def _alembic_sqlalchemy_url(database_url: str) -> str:
-    """Return a synchronous driver URL for Alembic (never asyncpg/async engine)."""
-    if database_url.startswith("postgresql+asyncpg://"):
-        return database_url.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
-    if database_url.startswith("postgresql+psycopg://"):
-        return database_url.replace("postgresql+psycopg://", "postgresql+psycopg2://", 1)
-    if database_url.startswith("postgresql://"):
-        return database_url.replace("postgresql://", "postgresql+psycopg2://", 1)
+    """Return a synchronous psycopg (v3) URL for Alembic.
+
+    Only ``psycopg`` (v3) is installed; ``psycopg2`` is not a dependency, so plain
+    ``postgresql://``, ``postgres://``, ``+psycopg2`` and ``+asyncpg`` URLs are all
+    mapped onto ``postgresql+psycopg://``.
+    """
+    for prefix in (
+        "postgresql+asyncpg://",
+        "postgresql+psycopg2://",
+        "postgresql://",
+        "postgres://",
+    ):
+        if database_url.startswith(prefix):
+            return "postgresql+psycopg://" + database_url[len(prefix) :]
     return database_url
 
 
+class _MigrationSettings(BaseSettings):
+    """Only DATABASE_URL: migrations must not depend on app runtime secrets."""
+
+    model_config = SettingsConfigDict(extra="ignore", env_file_encoding="utf-8")
+
+    database_url: str = Field(
+        default="postgresql+psycopg://postgres:postgres@127.0.0.1:5432/marketing_cal",
+        validation_alias="DATABASE_URL",
+    )
+
+
 def _migration_database_url() -> str:
-    """Load DATABASE_URL from env files next to alembic.ini, then environment."""
-    root = _project_root()
-    env_files = [
-        root / ".env",
-        root.parent / "project.env",
-    ]
-    existing_files = [str(path) for path in env_files if path.is_file()]
-    get_settings.cache_clear()
-    settings = Settings(_env_file=tuple(existing_files)) if existing_files else Settings()
-    return _alembic_sqlalchemy_url(settings.database_url)
+    """Load DATABASE_URL from the environment, then ``.env`` next to alembic.ini."""
+    env_file = _project_root() / ".env"
+    if env_file.is_file():
+        settings = _MigrationSettings(_env_file=str(env_file))
+    else:
+        settings = _MigrationSettings()
+    # Use the same DATABASE_URL as the app when it lives in AWS Secrets Manager / Vault
+    # (SECRET_MANAGER_TYPE); env mode returns settings.database_url unchanged.
+    from app.services.secrets_service import resolve_database_url
+
+    url = resolve_database_url(
+        settings.database_url, env_file=str(env_file) if env_file.is_file() else None
+    )
+    return _alembic_sqlalchemy_url(url)
 
 
 def _escape_config_url(url: str) -> str:

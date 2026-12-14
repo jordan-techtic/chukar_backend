@@ -3,7 +3,9 @@
 from fastapi import APIRouter
 
 from app.api.v1.endpoints import (
+    auth,
     health,
+    infrastructure_storage,
     marketing_team_member_activities,
     marketing_team_member_activity_types,
     marketing_team_member_audit_logs,
@@ -21,6 +23,7 @@ from app.api.v1.endpoints import (
 
 api_v1_router = APIRouter()
 api_v1_router.include_router(health.router)
+api_v1_router.include_router(auth.router)
 api_v1_router.include_router(marketing_team_member_profile.router)
 api_v1_router.include_router(marketing_team_member_holidays.router)
 api_v1_router.include_router(marketing_team_member_categories.router)
@@ -34,3 +37,4 @@ api_v1_router.include_router(marketing_team_member_calendar.router)
 api_v1_router.include_router(marketing_team_member_notes.router)
 api_v1_router.include_router(marketing_team_member_social_posts.router)
 api_v1_router.include_router(marketing_team_member_users.router)
+api_v1_router.include_router(infrastructure_storage.router)

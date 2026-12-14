@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored) and edit. No secret values belong here.
+aws_region  = "us-east-1"
+environment = "production"
+bucket_name = "chukar-production-assets-CHANGE-ME"
+
+# Attach the policy to an existing ECS task / EC2 instance role instead of creating one:
+# create_app_role = false
+# app_role_name   = "my-existing-task-role"

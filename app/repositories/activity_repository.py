@@ -4,9 +4,11 @@ import uuid
 from datetime import date
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.activity import Activity
+from app.models.activity_type import ActivityType
 
 
 class ActivityRepository:
@@ -21,8 +23,13 @@ class ActivityRepository:
         activity_name: str,
         event_title: str,
         end_date: date,
+        exclude_id: uuid.UUID | None = None,
     ) -> Activity | None:
-        """Return an existing active activity that conflicts on title/name and end date."""
+        """
+        Return an active activity colliding on a DB-unique key.
+
+        Keys: ``(activity_name, end_date)`` and ``(event_title, end_date)``.
+        """
         stmt = select(Activity).where(
             Activity.is_active.is_(True),
             Activity.end_date == end_date,
@@ -31,7 +38,34 @@ class ActivityRepository:
                 Activity.activity_name == activity_name,
             ),
         )
+        if exclude_id is not None:
+            stmt = stmt.where(Activity.id != exclude_id)
         return self._db.scalars(stmt).first()
+
+    def get_by_event_title(
+        self,
+        event_title: str,
+        *,
+        exclude_id: uuid.UUID | None = None,
+    ) -> Activity | None:
+        """Load an active activity by event title (any date)."""
+        stmt = select(Activity).where(
+            Activity.event_title == event_title,
+            Activity.is_active.is_(True),
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(Activity.id != exclude_id)
+        return self._db.scalars(stmt).first()
+
+    def campaign_code_in_use(self, campaign_code: str) -> bool:
+        """True when any row (active or soft-deleted) already holds ``campaign_code``."""
+        stmt = select(Activity.id).where(Activity.campaign_code == campaign_code).limit(1)
+        return self._db.scalars(stmt).first() is not None
+
+    def list_active_activity_type_names(self) -> list[str]:
+        """Return names of active rows in the configurable ``activity_types`` table."""
+        stmt = select(ActivityType.activity_name).where(ActivityType.is_active.is_(True))
+        return list(self._db.scalars(stmt).all())
 
     def get_by_name(
         self,
@@ -81,16 +115,30 @@ class ActivityRepository:
         return self._db.scalars(stmt).first()
 
     def create(self, activity: Activity) -> Activity:
-        """Persist a new activity."""
-        self._db.add(activity)
-        self._db.commit()
-        self._db.refresh(activity)
-        return activity
+        """
+        Persist a new activity.
+
+        Raises:
+            IntegrityError: On a DB unique violation (the session is rolled back first).
+        """
+        return self._commit(activity)
 
     def save(self, activity: Activity) -> Activity:
-        """Commit changes to an existing activity."""
+        """
+        Commit changes to an existing activity.
+
+        Raises:
+            IntegrityError: On a DB unique violation (the session is rolled back first).
+        """
+        return self._commit(activity)
+
+    def _commit(self, activity: Activity) -> Activity:
         self._db.add(activity)
-        self._db.commit()
+        try:
+            self._db.commit()
+        except IntegrityError:
+            self._db.rollback()
+            raise
         self._db.refresh(activity)
         return activity
 

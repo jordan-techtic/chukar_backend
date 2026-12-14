@@ -1,5 +1,8 @@
 """Fixtures for Marketing Team Member API tests."""
 
+from decimal import Decimal
+
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
@@ -46,6 +49,27 @@ def _mock_third_party_services(mocker) -> None:
             unsubscribed=5,
         ),
     )
+    mocker.patch(
+        "app.clients.klaviyo_client.KlaviyoClient.fetch_campaign_revenue",
+        side_effect=lambda campaign_codes, *, year: {
+            code: Decimal("4500.00") for code in campaign_codes
+        },
+    )
+
+
+@pytest.fixture(autouse=True)
+def _block_real_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Fail loudly if any test reaches the real network through httpx.
+
+    Integration clients must be exercised with ``httpx.MockTransport``; the FastAPI
+    TestClient uses its own in-process transport and is unaffected.
+    """
+
+    def _refuse(self, request):  # type: ignore[no-untyped-def]
+        raise RuntimeError(f"Real network call attempted in tests: {request.method} {request.url}")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", _refuse)
 
 
 @pytest.fixture

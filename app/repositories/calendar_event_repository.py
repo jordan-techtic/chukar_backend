@@ -7,6 +7,8 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.calendar_event import CalendarEvent
+from app.utils.date_bounds import DateTimeBounds
+from app.utils.like import LIKE_ESCAPE_CHAR, like_contains_pattern
 
 
 class CalendarEventRepository:
@@ -81,8 +83,7 @@ class CalendarEventRepository:
     def list_active(
         self,
         *,
-        range_start: datetime | None,
-        range_end: datetime | None,
+        bounds: DateTimeBounds,
         search: str | None,
         offset: int,
         limit: int,
@@ -91,17 +92,17 @@ class CalendarEventRepository:
     ) -> tuple[list[CalendarEvent], int]:
         """Return paginated active events overlapping an optional datetime range."""
         filters = [CalendarEvent.is_active.is_(True)]
-        if range_start is not None:
-            filters.append(CalendarEvent.end_date >= range_start)
-        if range_end is not None:
-            filters.append(CalendarEvent.start_date <= range_end)
-        if search:
-            term = f"%{search.strip()}%"
+        if bounds.start is not None:
+            filters.append(CalendarEvent.end_date >= bounds.start)
+        if bounds.end is not None:
+            filters.append(bounds.end_condition(CalendarEvent.start_date))
+        if search and search.strip():
+            pattern = like_contains_pattern(search)
             filters.append(
                 or_(
-                    CalendarEvent.title.ilike(term),
-                    CalendarEvent.description.ilike(term),
-                    CalendarEvent.campaign_code.ilike(term),
+                    CalendarEvent.title.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+                    CalendarEvent.description.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+                    CalendarEvent.campaign_code.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
                 )
             )
 

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.dependencies.auth import require_role
 from app.models.user import User, UserRole
+from app.repositories.audit_log_repository import AuditLogRepository
 from app.repositories.holiday_repository import HolidayRepository
 from app.schemas.common import ApiErrorResponse
 from app.schemas.holiday import (
@@ -22,6 +23,7 @@ from app.schemas.holiday import (
     HolidayUpdateSuccessResponse,
 )
 from app.schemas.pagination import PaginationParams
+from app.services.audit_log_service import AuditLogService
 from app.services.holiday_service import HolidayService
 
 router = APIRouter(
@@ -44,7 +46,10 @@ _ERROR_RESPONSES: dict[int, dict] = {
 
 def get_holiday_service(db: Annotated[Session, Depends(get_db)]) -> HolidayService:
     """Provide a holiday service for the request."""
-    return HolidayService(HolidayRepository(db))
+    return HolidayService(
+        HolidayRepository(db),
+        audit_log_service=AuditLogService(AuditLogRepository(db)),
+    )
 
 
 def get_pagination(
@@ -68,11 +73,11 @@ def get_pagination(
 )
 def create_holiday(
     body: HolidayCreateRequest,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[HolidayService, Depends(get_holiday_service)],
 ) -> HolidayCreateSuccessResponse:
     """Create a new holiday."""
-    holiday = service.create_holiday(body)
+    holiday = service.create_holiday(body, actor_user_id=user.id)
     return HolidayCreateSuccessResponse(
         message="Holiday created.",
         data=HolidayData.from_holiday(holiday),
@@ -143,11 +148,11 @@ def get_holiday(
 def update_holiday(
     holiday_id: uuid.UUID,
     body: HolidayUpdateRequest,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[HolidayService, Depends(get_holiday_service)],
 ) -> HolidayUpdateSuccessResponse:
     """Update holiday details."""
-    holiday = service.update_holiday(holiday_id, body)
+    holiday = service.update_holiday(holiday_id, body, actor_user_id=user.id)
     return HolidayUpdateSuccessResponse(
         message="Holiday updated successfully.",
         data=HolidayData.from_holiday(holiday),

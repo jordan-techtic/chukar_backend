@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.dependencies.auth import require_role
 from app.models.user import User, UserRole
+from app.repositories.audit_log_repository import AuditLogRepository
 from app.repositories.social_post_repository import SocialPostRepository
 from app.schemas.common import ApiErrorResponse
 from app.schemas.social_post import (
@@ -19,6 +20,7 @@ from app.schemas.social_post import (
     SocialPostUpdateRequest,
     SocialPostUpdateSuccessResponse,
 )
+from app.services.audit_log_service import AuditLogService
 from app.services.social_post_service import SocialPostService
 
 router = APIRouter(
@@ -39,7 +41,10 @@ _ERROR_RESPONSES: dict[int, dict] = {
 
 def get_social_post_service(db: Annotated[Session, Depends(get_db)]) -> SocialPostService:
     """Provide a social post service for the request."""
-    return SocialPostService(SocialPostRepository(db))
+    return SocialPostService(
+        SocialPostRepository(db),
+        audit_log_service=AuditLogService(AuditLogRepository(db)),
+    )
 
 
 @router.get(
@@ -101,11 +106,11 @@ def create_social_post(
 def update_social_post(
     post_id: uuid.UUID,
     body: SocialPostUpdateRequest,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[SocialPostService, Depends(get_social_post_service)],
 ) -> SocialPostUpdateSuccessResponse:
     """Update a social post."""
-    post = service.update_post(post_id, body)
+    post = service.update_post(post_id, body, actor_user_id=user.id)
     return SocialPostUpdateSuccessResponse(
         message="Social post updated successfully.",
         data=SocialPostData.from_post(post),
@@ -121,8 +126,8 @@ def update_social_post(
 )
 def delete_social_post(
     post_id: uuid.UUID,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[SocialPostService, Depends(get_social_post_service)],
 ) -> None:
     """Delete a social post."""
-    service.delete_post(post_id)
+    service.delete_post(post_id, actor_user_id=user.id)

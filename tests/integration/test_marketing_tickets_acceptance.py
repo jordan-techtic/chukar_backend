@@ -197,7 +197,8 @@ def test_cf309_filters_logical_200_in_data(
     )
     assert response.status_code == 201
     data = response.json()["data"]
-    assert data["status"] == 200
+    # data.status mirrors the real HTTP status (201 new preset / 200 re-applied preset).
+    assert data["status"] == 201
     results = data["results"]
     assert results["page"] == 1
     assert results["limit"] == 10

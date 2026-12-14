@@ -53,3 +53,38 @@ class HealthSuccessResponse(BaseModel):
         description="Always null on success; matches marketing API envelope.",
     )
     data: HealthData
+
+class HealthErrorDetail(BaseModel):
+    """Error block returned when the service is not ready."""
+
+    code: str = Field(..., examples=["SERVICE_UNAVAILABLE"])
+    details: dict[str, str] | None = None
+
+
+class HealthUnavailableResponse(BaseModel):
+    """503 response for GET /api/v1/health and /api/v1/health/ready (same shape as 200)."""
+
+    success: bool = Field(False, description="Always false when unavailable.")
+    message: str = Field(..., examples=["Service unavailable: database is not reachable."])
+    error: HealthErrorDetail
+    data: HealthData
+
+
+class ProbeData(BaseModel):
+    """Minimal liveness/readiness payload."""
+
+    status: str = Field(..., examples=["ok", "unavailable"])
+    database: str | None = Field(
+        default=None,
+        description="Database status (readiness only).",
+        examples=["connected", "unavailable"],
+    )
+
+
+class ProbeResponse(BaseModel):
+    """Envelope for /api/v1/health/live and /api/v1/health/ready."""
+
+    success: bool
+    message: str
+    error: HealthErrorDetail | None = None
+    data: ProbeData

@@ -556,7 +556,9 @@ def test_cf322_get_users_200(
   r = marketing_member_client.get(USERS, headers=member_headers)
   assert r.status_code == 200
   row = next(u for u in r.json()["data"]["users"] if u["email"] == regular_user.email)
-  assert row["last_active"]
+  # last_active is the last login (null until first login); set-on-login is covered in
+  # tests/integration/test_auth_invite_flow.py.
+  assert "last_active" in row
   assert row["email"] == regular_user.email
 
 

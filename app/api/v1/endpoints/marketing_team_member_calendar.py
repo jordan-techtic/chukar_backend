@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.dependencies.auth import require_role
 from app.models.user import User, UserRole
-from app.repositories.activity_repository import ActivityRepository
+from app.repositories.audit_log_repository import AuditLogRepository
 from app.repositories.calendar_note_repository import CalendarNoteRepository
 from app.repositories.marketing_calendar_repository import MarketingCalendarRepository
 from app.repositories.user_repository import UserRepository
@@ -29,6 +29,7 @@ from app.schemas.marketing_calendar import (
     CalendarListQuery,
     HistoricalCalendarListData,
 )
+from app.services.audit_log_service import AuditLogService
 from app.services.calendar_note_service import CalendarNoteService
 from app.services.marketing_calendar_service import MarketingCalendarService
 
@@ -52,15 +53,16 @@ _ERROR_RESPONSES: dict[int, dict] = {
 
 def get_note_service(db: Annotated[Session, Depends(get_db)]) -> CalendarNoteService:
     """Provide a calendar note service."""
-    return CalendarNoteService(CalendarNoteRepository(db), UserRepository(db))
+    return CalendarNoteService(
+        CalendarNoteRepository(db),
+        UserRepository(db),
+        audit_log_service=AuditLogService(AuditLogRepository(db)),
+    )
 
 
 def get_calendar_service(db: Annotated[Session, Depends(get_db)]) -> MarketingCalendarService:
     """Provide unified calendar feed service."""
-    return MarketingCalendarService(
-        MarketingCalendarRepository(db),
-        ActivityRepository(db),
-    )
+    return MarketingCalendarService(MarketingCalendarRepository(db))
 
 
 def get_calendar_list_query(
@@ -72,7 +74,11 @@ def get_calendar_list_query(
         ),
         examples=["feed"],
     ),
-    search: str | None = Query(default=None, description="Search calendar titles and text."),
+    search: str | None = Query(
+        default=None,
+        max_length=100,
+        description="Search calendar titles and text (both views; max 100 characters).",
+    ),
     start_date: str | None = Query(
         default=None,
         description="Filter range start (YYYY-MM-DD or ISO 8601 datetime).",
@@ -106,9 +112,12 @@ def get_calendar_list_query(
     description=(
         "Default `view=feed` returns a paginated feed of active calendar events and notes "
         "with optional `search`, `start_date`, and `end_date`. "
-        "`view=historical` returns paginated marketing activities for the week-calendar "
-        "historical screen, each with `name`, `date`, and `financial_metric` (Klaviyo "
-        "revenue by campaign code). Requires the `marketing-team-member` role."
+        "`view=historical` returns paginated marketing activities (team-wide) for the "
+        "week-calendar historical screen, each with `name`, `date` (scheduled_date, else "
+        "end_date -- the same date used by `start_date`/`end_date` filtering and sorting) "
+        "and `financial_metric` (Klaviyo revenue by campaign code, or null with "
+        "`data_source_status` explaining why). A date-only `end_date` includes that whole "
+        "day. Requires the `marketing-team-member` role."
     ),
     responses=_ERROR_RESPONSES,
 )
@@ -119,12 +128,13 @@ def list_calendar(
 ) -> CalendarCombinedSuccessResponse:
     """List calendar data for feed or historical week-calendar views."""
     if query.view == "historical":
-        rows, total = service.list_historical_activities(query)
+        rows, total, source_status = service.list_historical_activities(query)
         data = HistoricalCalendarListData.from_page(
             rows,
             total=total,
             page=query.page,
             limit=query.limit,
+            data_source_status=source_status,
         )
         return CalendarCombinedSuccessResponse(
             message="Historical calendar activities retrieved successfully.",
@@ -171,11 +181,11 @@ def create_calendar_note(
 def update_calendar_note(
     note_id: uuid.UUID,
     body: CalendarNoteUpdateRequest,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[CalendarNoteService, Depends(get_note_service)],
 ) -> CalendarNoteUpdateSuccessResponse:
     """Update a calendar note."""
-    note = service.update_note(note_id, body)
+    note = service.update_note(note_id, body, actor_user_id=user.id)
     return CalendarNoteUpdateSuccessResponse(
         message="Note updated successfully.",
         data=CalendarNoteData.from_note(note),
@@ -191,8 +201,8 @@ def update_calendar_note(
 )
 def delete_calendar_note(
     note_id: uuid.UUID,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[CalendarNoteService, Depends(get_note_service)],
 ) -> None:
     """Delete a calendar note."""
-    service.delete_note(note_id)
+    service.delete_note(note_id, actor_user_id=user.id)

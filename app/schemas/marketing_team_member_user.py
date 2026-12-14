@@ -3,7 +3,7 @@
 import re
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from app.models.user import User
 from app.schemas.common import ApiSuccessResponse
@@ -14,6 +14,52 @@ from app.utils.datetime_parse import format_iso_datetime
 MANAGEMENT_ROLES: frozenset[str] = frozenset({"Admin", "User"})
 
 _PHONE_PATTERN = re.compile(r"^[+]?[0-9\s\-()]{7,25}$")
+
+
+UserStatusLiteral = Literal["active", "invited", "inactive"]
+
+
+def _management_role(user: User) -> str:
+    return user.management_role if user.management_role in MANAGEMENT_ROLES else "User"
+
+
+def _last_active(user: User) -> str | None:
+    return format_iso_datetime(user.last_login_at) if user.last_login_at else None
+
+
+class UserCreateRequest(BaseModel):
+    """POST /marketing-team-member/users body (CF-322 contract: email + role)."""
+
+    model_config = ConfigDict(
+        extra="ignore",
+        json_schema_extra={
+            "examples": [
+                {
+                    "email": "john.doe@company.com",
+                    "role": "Admin",
+                }
+            ]
+        },
+    )
+
+    email: EmailStr = Field(
+        ...,
+        description="Email address for the invited user (stored lowercase, unique).",
+        examples=["john.doe@company.com"],
+    )
+    role: Literal["Admin", "User"] = Field(
+        ...,
+        description="Management role assigned to the user.",
+        examples=["Admin"],
+    )
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def normalize_email(cls, value: object) -> object:
+        """Normalize email input."""
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
 
 class UserInviteRequest(BaseModel):
@@ -143,14 +189,20 @@ class InvitedUserData(FrontendUiFields):
     name: str = Field(..., description="Full display name for UI bindings.")
     created_at: str = Field(..., description="Creation timestamp (ISO 8601 UTC).")
     updated_at: str = Field(..., description="Last update timestamp (ISO 8601 UTC).")
+    status: UserStatusLiteral = Field(
+        default="invited",
+        description="Account status; `invited` until the invite is accepted.",
+    )
+    email_sent: bool = Field(
+        default=False,
+        description="Whether the invite email was accepted by the email provider.",
+    )
 
     @classmethod
-    def from_user(cls, user: User) -> Self:
+    def from_user(cls, user: User, *, email_sent: bool = False) -> Self:
         """Map ORM user to invite response DTO."""
         display_name = f"{user.first_name} {user.last_name}".strip()
-        management_role = (
-            user.management_role if user.management_role in MANAGEMENT_ROLES else "User"
-        )
+        management_role = _management_role(user)
         return cls(
             id=str(user.id),
             first_name=user.first_name,
@@ -164,6 +216,8 @@ class InvitedUserData(FrontendUiFields):
             name=display_name,
             created_at=format_iso_datetime(user.created_at),
             updated_at=format_iso_datetime(user.updated_at),
+            status=user.status.value,
+            email_sent=email_sent,
         )
 
 
@@ -180,14 +234,14 @@ class ManagedUserData(FrontendUiFields):
         description="Roles array for UI bindings.",
         examples=[["Admin"]],
     )
-    status: Literal["active", "inactive"] = Field(
+    status: UserStatusLiteral = Field(
         ...,
-        description="Account status.",
+        description="Account status: active, invited (invite not yet accepted) or inactive.",
         examples=["active"],
     )
     last_active: str | None = Field(
         default=None,
-        description="Last activity timestamp (ISO 8601 UTC).",
+        description="Last login / token refresh (ISO 8601 UTC); null if never logged in.",
         examples=["2023-10-01T12:00:00Z"],
     )
 
@@ -195,9 +249,7 @@ class ManagedUserData(FrontendUiFields):
     def from_user(cls, user: User) -> Self:
         """Map ORM user to manage-users DTO."""
         display_name = f"{user.first_name} {user.last_name}".strip()
-        management_role = (
-            user.management_role if user.management_role in MANAGEMENT_ROLES else "User"
-        )
+        management_role = _management_role(user)
         return cls(
             id=str(user.id),
             email=user.email,
@@ -205,9 +257,49 @@ class ManagedUserData(FrontendUiFields):
             title=display_name,
             role=management_role,
             roles=[management_role],
-            status="active" if user.is_active else "inactive",
-            last_active=format_iso_datetime(user.updated_at),
+            status=user.status.value,
+            last_active=_last_active(user),
         )
+
+
+class CreatedUserData(ManagedUserData):
+    """POST /users and resend-invite payload: user row plus email delivery outcome."""
+
+    email_sent: bool = Field(
+        default=False,
+        description="Whether the invite email was accepted by the email provider.",
+    )
+
+    @classmethod
+    def from_invite(cls, user: User, *, email_sent: bool) -> Self:
+        """Map ORM user plus send outcome."""
+        base = ManagedUserData.from_user(user)
+        return cls(**base.model_dump(), email_sent=email_sent)
+
+
+class UserUpdateRequest(BaseModel):
+    """PATCH /marketing-team-member/users/{id} body (Admin only)."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={"examples": [{"role": "Admin"}, {"is_active": False}]},
+    )
+
+    role: Literal["Admin", "User"] | None = Field(
+        default=None,
+        description="New management role. Admin maps to the marketing-team-member app role.",
+    )
+    is_active: bool | None = Field(
+        default=None,
+        description="false deactivates (revokes tokens), true reactivates.",
+    )
+
+    @model_validator(mode="after")
+    def require_change(self) -> Self:
+        """At least one field must be provided."""
+        if self.role is None and self.is_active is None:
+            raise ValueError("Provide at least one of: role, is_active.")
+        return self
 
 
 class ManagedUserListData(BaseModel):
@@ -252,7 +344,19 @@ class ManagedUserListData(BaseModel):
 
 
 class UserInviteSuccessResponse(ApiSuccessResponse[InvitedUserData]):
-    """201 response for user invitation."""
+    """201 response for POST /invite."""
+
+
+class UserCreateSuccessResponse(ApiSuccessResponse[CreatedUserData]):
+    """201 response for POST /users; 200 for resend-invite."""
+
+
+class ManagedUserSuccessResponse(ApiSuccessResponse[ManagedUserData]):
+    """200 response for PATCH /users/{id}."""
+
+
+class MessageOnlySuccessResponse(ApiSuccessResponse[None]):
+    """200 response carrying only a message (e.g. cancel invite)."""
 
 
 class ManagedUserListSuccessResponse(ApiSuccessResponse[ManagedUserListData]):

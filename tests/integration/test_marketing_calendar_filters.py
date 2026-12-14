@@ -71,25 +71,138 @@ def test_post_filters_201(
     assert body["success"] is True
     data = body["data"]
     assert data["email"] == "user@example.com"
-    assert data["status"] == 200
+    assert data["status"] == 201
+    assert data["created"] is True
     results = data["results"]
     assert results["total_count"] >= 1
     assert any(row["activity_name"] == activity_name for row in results["activities"])
 
 
-def test_post_filters_409_duplicate(
+def test_post_filters_reapply_returns_200_not_409(
     marketing_member_client: TestClient,
     member_headers: dict[str, str],
     marketing_session,
 ) -> None:
-    """Duplicate filter preset returns 409."""
-    category_id, type_id, _ = _seed_filter_fixtures(marketing_session)
+    """Regression (CF-309): re-applying a saved preset returns 200 with results, not 409."""
+    category_id, type_id, activity_name = _seed_filter_fixtures(marketing_session)
     payload = _filter_body(category_id, type_id)
-    assert marketing_member_client.post(FILTERS_URL, headers=member_headers, json=payload).status_code == 201
-    dup = marketing_member_client.post(FILTERS_URL, headers=member_headers, json=payload)
+    first = marketing_member_client.post(FILTERS_URL, headers=member_headers, json=payload)
+    assert first.status_code == 201
+    again = marketing_member_client.post(FILTERS_URL, headers=member_headers, json=payload)
+    assert again.status_code == 200
+    data = again.json()["data"]
+    assert data["id"] == first.json()["data"]["id"]
+    assert data["status"] == 200
+    assert data["created"] is False
+    assert any(row["activity_name"] == activity_name for row in data["results"]["activities"])
+
+
+def test_post_filters_page_two_does_not_conflict(
+    marketing_member_client: TestClient,
+    member_headers: dict[str, str],
+    marketing_session,
+) -> None:
+    """Regression (CF-309): asking for page 2 of the same filter is not a duplicate."""
+    category_id, type_id, _ = _seed_filter_fixtures(marketing_session)
+    first = marketing_member_client.post(
+        FILTERS_URL, headers=member_headers, json=_filter_body(category_id, type_id)
+    )
+    assert first.status_code == 201
+    page_two = marketing_member_client.post(
+        FILTERS_URL,
+        headers=member_headers,
+        json=_filter_body(category_id, type_id, page=2, limit=1),
+    )
+    assert page_two.status_code == 200
+    results = page_two.json()["data"]["results"]
+    assert results["page"] == 2
+    assert results["activities"] == []
+    listed = marketing_member_client.get(FILTERS_URL, headers=member_headers).json()["data"]
+    assert listed["total_count"] == 1
+
+
+def test_post_filters_409_duplicate_ids_in_request(
+    marketing_member_client: TestClient,
+    member_headers: dict[str, str],
+    marketing_session,
+) -> None:
+    """Duplicate criteria within one request body returns 409 with the error envelope."""
+    category_id, type_id, _ = _seed_filter_fixtures(marketing_session)
+    dup = marketing_member_client.post(
+        FILTERS_URL,
+        headers=member_headers,
+        json=_filter_body(category_id, type_id, activity_types=[type_id, type_id]),
+    )
     assert dup.status_code == 409
-    assert dup.json()["error"]["code"] == "FILTER_ALREADY_EXISTS"
+    assert dup.json()["error"]["code"] == "DUPLICATE_FILTER_CRITERIA"
     assert "detail" in dup.json()
+
+
+def test_filter_presets_list_results_and_delete(
+    marketing_member_client: TestClient,
+    member_headers: dict[str, str],
+    marketing_session,
+) -> None:
+    """GET lists presets, GET /{id}/results paginates, DELETE removes (then 404)."""
+    category_id, type_id, activity_name = _seed_filter_fixtures(marketing_session)
+    created = marketing_member_client.post(
+        FILTERS_URL, headers=member_headers, json=_filter_body(category_id, type_id)
+    ).json()["data"]
+    filter_id = created["id"]
+
+    listed = marketing_member_client.get(FILTERS_URL, headers=member_headers)
+    assert listed.status_code == 200
+    presets = listed.json()["data"]["filters"]
+    assert [item["id"] for item in presets] == [filter_id]
+    assert presets[0]["activity_categories"] == [category_id]
+    assert presets[0]["activity_types"] == [type_id]
+
+    results = marketing_member_client.get(
+        f"{FILTERS_URL}/{filter_id}/results",
+        headers=member_headers,
+        params={"page": 1, "limit": 5},
+    )
+    assert results.status_code == 200
+    body = results.json()["data"]
+    assert body["results"]["limit"] == 5
+    assert any(row["activity_name"] == activity_name for row in body["results"]["activities"])
+
+    deleted = marketing_member_client.delete(f"{FILTERS_URL}/{filter_id}", headers=member_headers)
+    assert deleted.status_code == 204
+    missing = marketing_member_client.get(
+        f"{FILTERS_URL}/{filter_id}/results", headers=member_headers
+    )
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "FILTER_NOT_FOUND"
+    # Same combination can be saved again after deletion.
+    again = marketing_member_client.post(
+        FILTERS_URL, headers=member_headers, json=_filter_body(category_id, type_id)
+    )
+    assert again.status_code == 201
+
+
+def test_filter_preset_of_other_user_is_404(
+    marketing_member_client: TestClient,
+    member_headers: dict[str, str],
+    admin_headers: dict[str, str],
+    marketing_session,
+) -> None:
+    """Presets are per-user: another user cannot read or delete them."""
+    category_id, type_id, _ = _seed_filter_fixtures(marketing_session)
+    filter_id = marketing_member_client.post(
+        FILTERS_URL, headers=member_headers, json=_filter_body(category_id, type_id)
+    ).json()["data"]["id"]
+    assert (
+        marketing_member_client.get(
+            f"{FILTERS_URL}/{filter_id}/results", headers=admin_headers
+        ).status_code
+        == 404
+    )
+    assert (
+        marketing_member_client.delete(f"{FILTERS_URL}/{filter_id}", headers=admin_headers)
+        .status_code
+        == 404
+    )
 
 
 def test_post_filters_422_missing_categories(

@@ -9,6 +9,7 @@ from app.db.session import get_db
 from app.dependencies.auth import require_role
 from app.models.user import User, UserRole
 from app.repositories.activity_type_repository import ActivityTypeRepository
+from app.repositories.audit_log_repository import AuditLogRepository
 from app.schemas.activity_type import (
     ActivityTypeCreateRequest,
     ActivityTypeCreateSuccessResponse,
@@ -16,6 +17,7 @@ from app.schemas.activity_type import (
 )
 from app.schemas.common import ApiErrorResponse
 from app.services.activity_type_service import ActivityTypeService
+from app.services.audit_log_service import AuditLogService
 
 router = APIRouter(
     prefix="/marketing-team-member",
@@ -39,7 +41,10 @@ _ERROR_RESPONSES: dict[int, dict] = {
 
 def get_activity_type_service(db: Annotated[Session, Depends(get_db)]) -> ActivityTypeService:
     """Provide an activity type service for the request."""
-    return ActivityTypeService(ActivityTypeRepository(db))
+    return ActivityTypeService(
+        ActivityTypeRepository(db),
+        audit_log_service=AuditLogService(AuditLogRepository(db)),
+    )
 
 
 @router.post(
@@ -56,11 +61,11 @@ def get_activity_type_service(db: Annotated[Session, Depends(get_db)]) -> Activi
 )
 def create_activity_type(
     body: ActivityTypeCreateRequest,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[ActivityTypeService, Depends(get_activity_type_service)],
 ) -> ActivityTypeCreateSuccessResponse:
     """Create a new activity type."""
-    activity_type = service.create_activity_type(body)
+    activity_type = service.create_activity_type(body, actor_user_id=user.id)
     return ActivityTypeCreateSuccessResponse(
         message="Activity type created successfully.",
         data=ActivityTypeData.from_activity_type(activity_type),

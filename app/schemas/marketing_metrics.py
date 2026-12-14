@@ -1,6 +1,7 @@
 """Marketing metrics API schemas."""
 
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -36,7 +37,7 @@ class EmailPerformanceQuery(BaseModel):
         """Return explicit year or the current calendar year."""
         if self.year is not None:
             return self.year
-        return datetime.utcnow().year
+        return datetime.now(tz=UTC).year
 
 
 class AudienceBreakdownQuery(BaseModel):
@@ -62,25 +63,45 @@ class AudienceBreakdownQuery(BaseModel):
         return value
 
 
-class EmailPerformanceData(BaseModel):
-    """Email performance metrics payload."""
+DataSourceStatus = Literal["ok", "not_configured", "error", "not_found"]
+"""Outcome of the Klaviyo lookup backing a metrics payload.
 
-    opens: int = Field(..., ge=0, description="Total email opens.", examples=[1250])
-    clicks: int = Field(..., ge=0, description="Total email clicks.", examples=[340])
-    conversions: int = Field(..., ge=0, description="Total conversions.", examples=[42])
-    revenue: str = Field(
-        ...,
+- ``ok``: values come from Klaviyo.
+- ``not_configured``: Klaviyo credentials are not set; values are null.
+- ``error``: Klaviyo failed or timed out; values are null.
+- ``not_found``: the campaign code matches no Klaviyo email campaign; values are null.
+"""
+
+
+class EmailPerformanceData(BaseModel):
+    """Email performance metrics payload (values are null unless data_source_status is ok)."""
+
+    opens: int | None = Field(default=None, description="Total email opens.", examples=[1250])
+    clicks: int | None = Field(default=None, description="Total email clicks.", examples=[340])
+    conversions: int | None = Field(default=None, description="Total conversions.", examples=[42])
+    revenue: str | None = Field(
+        default=None,
         description="Attributed revenue as a decimal string.",
         examples=["15230.75"],
+    )
+    data_source_status: DataSourceStatus = Field(
+        default="ok",
+        description="Klaviyo lookup outcome: ok, not_configured, error or not_found.",
+        examples=["ok"],
     )
 
 
 class AudienceBreakdownData(BaseModel):
-    """Audience breakdown metrics payload."""
+    """Audience breakdown metrics payload (values are null unless data_source_status is ok)."""
 
-    total_recipients: int = Field(..., ge=0, description="Total recipients.")
-    bounced: int = Field(..., ge=0, description="Bounced recipients.")
-    unsubscribed: int = Field(..., ge=0, description="Unsubscribed recipients.")
+    total_recipients: int | None = Field(default=None, description="Total recipients.")
+    bounced: int | None = Field(default=None, description="Bounced recipients.")
+    unsubscribed: int | None = Field(default=None, description="Unsubscribed recipients.")
+    data_source_status: DataSourceStatus = Field(
+        default="ok",
+        description="Klaviyo lookup outcome: ok, not_configured, error or not_found.",
+        examples=["ok"],
+    )
 
 
 class EmailPerformanceSuccessResponse(ApiSuccessResponse[EmailPerformanceData]):

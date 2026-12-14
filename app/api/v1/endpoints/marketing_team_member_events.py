@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.dependencies.auth import require_role
 from app.models.user import User, UserRole
+from app.repositories.audit_log_repository import AuditLogRepository
 from app.repositories.calendar_event_repository import CalendarEventRepository
 from app.schemas.calendar_event import (
     EventCreateRequest,
@@ -22,6 +23,7 @@ from app.schemas.calendar_event import (
     EventUpdateSuccessResponse,
 )
 from app.schemas.common import ApiErrorResponse
+from app.services.audit_log_service import AuditLogService
 from app.services.calendar_event_service import CalendarEventService
 
 router = APIRouter(
@@ -44,23 +46,30 @@ _ERROR_RESPONSES: dict[int, dict] = {
 
 def get_calendar_event_service(db: Annotated[Session, Depends(get_db)]) -> CalendarEventService:
     """Provide a calendar event service for the request."""
-    return CalendarEventService(CalendarEventRepository(db))
+    return CalendarEventService(
+        CalendarEventRepository(db),
+        audit_log_service=AuditLogService(AuditLogRepository(db)),
+    )
 
 
 def get_event_list_query(
     start_date: str | None = Query(
         default=None,
-        description="Filter events overlapping this range start (ISO 8601 datetime).",
+        description="Filter events overlapping this range start (YYYY-MM-DD or ISO 8601).",
         examples=["2023-09-01T00:00:00Z"],
     ),
     end_date: str | None = Query(
         default=None,
-        description="Filter events overlapping this range end (ISO 8601 datetime).",
+        description=(
+            "Filter events overlapping this range end (YYYY-MM-DD or ISO 8601). "
+            "A date-only value includes the whole day."
+        ),
         examples=["2023-09-07T23:59:59Z"],
     ),
     search: str | None = Query(
         default=None,
-        description="Search title, description, or campaign code.",
+        max_length=100,
+        description="Search title, description, or campaign code (max 100 characters).",
     ),
     page: int = Query(1, ge=1, description="Page number (1-based)."),
     limit: int = Query(20, ge=1, le=100, description="Page size (max 100)."),
@@ -162,11 +171,11 @@ def create_event(
 def update_event(
     event_id: uuid.UUID,
     body: EventUpdateRequest,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[CalendarEventService, Depends(get_calendar_event_service)],
 ) -> EventUpdateSuccessResponse:
     """Update a calendar event."""
-    event = service.update_event(event_id, body)
+    event = service.update_event(event_id, body, actor_user_id=user.id)
     return EventUpdateSuccessResponse(
         message="Event updated successfully.",
         data=EventData.from_event(event),
@@ -182,8 +191,8 @@ def update_event(
 )
 def delete_event(
     event_id: uuid.UUID,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[CalendarEventService, Depends(get_calendar_event_service)],
 ) -> None:
     """Delete a calendar event."""
-    service.delete_event(event_id)
+    service.delete_event(event_id, actor_user_id=user.id)

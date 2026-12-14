@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.dependencies.auth import get_current_user, require_role
 from app.models.user import User, UserRole
+from app.repositories.audit_log_repository import AuditLogRepository
 from app.repositories.category_repository import CategoryRepository
 from app.schemas.category import (
     CategoryCreateRequest,
@@ -21,6 +22,7 @@ from app.schemas.category import (
 )
 from app.schemas.common import ApiErrorResponse
 from app.schemas.pagination import PaginationParams
+from app.services.audit_log_service import AuditLogService
 from app.services.category_service import CategoryService
 
 router = APIRouter(
@@ -43,7 +45,10 @@ _ERROR_RESPONSES: dict[int, dict] = {
 
 def get_category_service(db: Annotated[Session, Depends(get_db)]) -> CategoryService:
     """Provide a category service for the request."""
-    return CategoryService(CategoryRepository(db))
+    return CategoryService(
+        CategoryRepository(db),
+        audit_log_service=AuditLogService(AuditLogRepository(db)),
+    )
 
 
 def get_pagination(
@@ -98,11 +103,11 @@ def list_categories(
 )
 def create_category(
     body: CategoryCreateRequest,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[CategoryService, Depends(get_category_service)],
 ) -> CategoryCreateSuccessResponse:
     """Create a new marketing category."""
-    category = service.create_category(body)
+    category = service.create_category(body, actor_user_id=user.id)
     return CategoryCreateSuccessResponse(
         message="Category created successfully.",
         data=CategoryData.from_category(category),
@@ -123,11 +128,11 @@ def create_category(
 def update_category(
     category_id: uuid.UUID,
     body: CategoryUpdateRequest,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[CategoryService, Depends(get_category_service)],
 ) -> CategoryUpdateSuccessResponse:
     """Update a marketing category."""
-    category = service.update_category(category_id, body)
+    category = service.update_category(category_id, body, actor_user_id=user.id)
     return CategoryUpdateSuccessResponse(
         message="Category updated successfully.",
         data=CategoryData.from_category(category),
@@ -143,8 +148,8 @@ def update_category(
 )
 def delete_category(
     category_id: uuid.UUID,
-    _user: MarketingMemberUser,
+    user: MarketingMemberUser,
     service: Annotated[CategoryService, Depends(get_category_service)],
 ) -> None:
     """Delete a marketing category."""
-    service.delete_category(category_id)
+    service.delete_category(category_id, actor_user_id=user.id)

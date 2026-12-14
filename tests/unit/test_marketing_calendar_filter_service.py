@@ -76,7 +76,7 @@ def test_apply_filters_success(
     category = session.scalars(select(Category)).one()
     activity_type = session.scalars(select(ActivityType)).one()
 
-    preset, results = service.apply_filters(
+    outcome = service.apply_filters(
         user_id=user_id,
         payload=CalendarFilterApplyRequest(
             activity_categories=[str(category.id)],
@@ -84,14 +84,15 @@ def test_apply_filters_success(
             email="user@example.com",
         ),
     )
-    assert preset.id
-    assert results.total_count >= 0
+    assert outcome.preset.id
+    assert outcome.created is True
+    assert outcome.results.total_count >= 0
 
 
-def test_apply_filters_duplicate_raises_conflict(
+def test_apply_filters_is_idempotent_and_ignores_pagination(
     filter_service: tuple[MarketingCalendarFilterService, Session, uuid.UUID],
 ) -> None:
-    """Second identical apply raises conflict."""
+    """Re-applying the same preset (any page) reuses it instead of raising 409."""
     service, session, user_id = filter_service
     category = session.scalars(select(Category)).one()
     activity_type = session.scalars(select(ActivityType)).one()
@@ -100,10 +101,101 @@ def test_apply_filters_duplicate_raises_conflict(
         activity_types=[str(activity_type.id)],
         email="dup@example.com",
     )
-    service.apply_filters(user_id=user_id, payload=payload)
+    first = service.apply_filters(user_id=user_id, payload=payload)
+    again = service.apply_filters(user_id=user_id, payload=payload)
+    page_two = service.apply_filters(
+        user_id=user_id,
+        payload=payload.model_copy(update={"page": 2, "limit": 5}),
+    )
+    assert first.created is True
+    assert again.created is False
+    assert page_two.created is False
+    assert again.preset.id == first.preset.id == page_two.preset.id
+    assert page_two.results.page == 2
+
+
+def test_apply_filters_duplicate_ids_in_one_request_conflict(
+    filter_service: tuple[MarketingCalendarFilterService, Session, uuid.UUID],
+) -> None:
+    """The same id twice in one body is duplicate criteria (409)."""
+    service, session, user_id = filter_service
+    category = session.scalars(select(Category)).one()
+    activity_type = session.scalars(select(ActivityType)).one()
     with pytest.raises(ConflictError) as exc:
-        service.apply_filters(user_id=user_id, payload=payload)
-    assert exc.value.code == "FILTER_ALREADY_EXISTS"
+        service.apply_filters(
+            user_id=user_id,
+            payload=CalendarFilterApplyRequest(
+                activity_categories=[str(category.id), str(category.id)],
+                activity_types=[str(activity_type.id)],
+                email="dup@example.com",
+            ),
+        )
+    assert exc.value.code == "DUPLICATE_FILTER_CRITERIA"
+
+
+def test_type_without_category_does_not_match_everything(
+    filter_service: tuple[MarketingCalendarFilterService, Session, uuid.UUID],
+) -> None:
+    """Regression: a type with category NULL used to pass any category filter."""
+    service, session, user_id = filter_service
+    category = session.scalars(select(Category)).one()
+    orphan = ActivityType(activity_name="Orphan type", color="#000000", category=None)
+    session.add(orphan)
+    session.commit()
+    with pytest.raises(BadRequestError) as exc:
+        service.apply_filters(
+            user_id=user_id,
+            payload=CalendarFilterApplyRequest(
+                activity_categories=[str(category.id)],
+                activity_types=[str(orphan.id)],
+                email="user@example.com",
+            ),
+        )
+    assert exc.value.code == "FILTER_TYPE_CATEGORY_MISMATCH"
+    assert str(orphan.id) in (exc.value.fields or {})
+
+
+def test_partial_category_mismatch_is_rejected_not_dropped(
+    filter_service: tuple[MarketingCalendarFilterService, Session, uuid.UUID],
+) -> None:
+    """Regression: a mismatched type alongside a matching one used to be silently dropped."""
+    service, session, user_id = filter_service
+    category = session.scalars(select(Category)).one()
+    matching = session.scalars(select(ActivityType)).one()
+    other = ActivityType(activity_name="Print ad", color="#000000", category="Print")
+    session.add(other)
+    session.commit()
+    with pytest.raises(BadRequestError) as exc:
+        service.apply_filters(
+            user_id=user_id,
+            payload=CalendarFilterApplyRequest(
+                activity_categories=[str(category.id)],
+                activity_types=[str(matching.id), str(other.id)],
+                email="user@example.com",
+            ),
+        )
+    assert exc.value.code == "FILTER_TYPE_CATEGORY_MISMATCH"
+    assert list((exc.value.fields or {}).keys()) == [str(other.id)]
+
+
+def test_category_match_is_case_insensitive(
+    filter_service: tuple[MarketingCalendarFilterService, Session, uuid.UUID],
+) -> None:
+    """Type.category is free text; matching ignores case/whitespace."""
+    service, session, user_id = filter_service
+    category = session.scalars(select(Category)).one()
+    loose = ActivityType(activity_name="MMS send", color="#000000", category=" promotions ")
+    session.add(loose)
+    session.commit()
+    outcome = service.apply_filters(
+        user_id=user_id,
+        payload=CalendarFilterApplyRequest(
+            activity_categories=[str(category.id)],
+            activity_types=[str(loose.id)],
+            email="user@example.com",
+        ),
+    )
+    assert outcome.created is True
 
 
 def test_apply_filters_invalid_category_raises_bad_request(

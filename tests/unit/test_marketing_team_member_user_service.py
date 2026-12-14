@@ -10,7 +10,7 @@ from app.db.base import Base
 from app.exceptions.domain import ConflictError
 from app.models.user import User, UserRole
 from app.repositories.user_repository import UserRepository
-from app.schemas.marketing_team_member_user import UserInviteRequest
+from app.schemas.marketing_team_member_user import UserCreateRequest, UserInviteRequest
 from app.schemas.pagination import PaginationParams
 from app.services.marketing_team_member_user_service import MarketingTeamMemberUserService
 
@@ -30,6 +30,21 @@ def _invite_request(**overrides: object) -> UserInviteRequest:
     return UserInviteRequest(**data)  # type: ignore[arg-type]
 
 
+class _FakeMailer:
+    """Records invite emails instead of calling SendGrid."""
+
+    def __init__(self, result: object = True, error: Exception | None = None) -> None:
+        self.calls: list[dict[str, object]] = []
+        self._result = result
+        self._error = error
+
+    def send_user_invite_email(self, **kwargs: object) -> object:
+        self.calls.append(kwargs)
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+
 @pytest.fixture
 def user_service() -> tuple[MarketingTeamMemberUserService, Session]:
     """Service backed by in-memory SQLite."""
@@ -41,7 +56,7 @@ def user_service() -> tuple[MarketingTeamMemberUserService, Session]:
     Base.metadata.create_all(engine)
     session_factory = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     session = session_factory()
-    service = MarketingTeamMemberUserService(UserRepository(session))
+    service = MarketingTeamMemberUserService(UserRepository(session), sendgrid_client=_FakeMailer())
     yield service, session
     session.close()
     Base.metadata.drop_all(engine)
@@ -52,7 +67,11 @@ def test_invite_user_success_with_profile_fields(
 ) -> None:
     """Valid invite persists profile fields."""
     service, _session = user_service
-    user = service.invite_user(_invite_request())
+    outcome = service.invite_user(_invite_request())
+    user = outcome.user
+    assert outcome.email_sent is True
+    assert user.is_active is False
+    assert user.status == "invited"
     assert user.email == "new.person@company.com"
     assert user.first_name == "Jane"
     assert user.last_name == "Smith"
@@ -61,7 +80,9 @@ def test_invite_user_success_with_profile_fields(
     assert user.management_role == "User"
 
 
-def test_invite_user_duplicate(user_service: tuple[MarketingTeamMemberUserService, Session]) -> None:
+def test_invite_user_duplicate(
+    user_service: tuple[MarketingTeamMemberUserService, Session],
+) -> None:
     """Duplicate email raises conflict."""
     service, session = user_service
     session.add(
@@ -115,3 +136,33 @@ def test_list_users_search(user_service: tuple[MarketingTeamMemberUserService, S
     )
     assert total == 1
     assert rows[0].email == "alpha@company.com"
+
+
+def test_create_user_email_and_role_only(
+    user_service: tuple[MarketingTeamMemberUserService, Session],
+) -> None:
+    """POST /users payload shares the invite flow and derives names from the email."""
+    service, _session = user_service
+    outcome = service.invite_user(UserCreateRequest(email="Mary.Jane@Company.com", role="Admin"))
+    assert outcome.user.email == "mary.jane@company.com"
+    assert outcome.user.first_name == "Mary Jane"
+    assert outcome.user.role == UserRole.MARKETING_TEAM_MEMBER.value
+    assert outcome.user.status == "invited"
+
+
+def test_invite_send_failure_reports_email_not_sent() -> None:
+    """Email failures do not abort the invite but are reported."""
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)()
+    mailer = _FakeMailer(error=RuntimeError("boom"))
+    service = MarketingTeamMemberUserService(UserRepository(session), sendgrid_client=mailer)
+    outcome = service.invite_user(UserCreateRequest(email="x@company.com", role="User"))
+    assert outcome.email_sent is False
+    assert outcome.user.id is not None
+    assert "invite_url" in mailer.calls[0]
+    session.close()

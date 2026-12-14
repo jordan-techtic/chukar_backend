@@ -1,23 +1,46 @@
 """Holiday management business logic."""
 
 import uuid
+from collections.abc import Callable
 
 from app.exceptions.domain import BadRequestError, ConflictError, NotFoundError
 from app.models.holiday import Holiday
 from app.repositories.holiday_repository import HolidayRepository
 from app.schemas.holiday import HolidayCreateRequest, HolidayUpdateRequest
 from app.schemas.pagination import PaginationParams
+from app.services.audit_log_service import AuditLogService, audit_scope
 from app.utils.datetime_parse import parse_iso_date
+
+StageFn = Callable[..., None]
 
 
 class HolidayService:
     """Use cases for company holidays."""
 
-    def __init__(self, holiday_repository: HolidayRepository) -> None:
+    def __init__(
+        self,
+        holiday_repository: HolidayRepository,
+        audit_log_service: AuditLogService | None = None,
+    ) -> None:
         self._holidays = holiday_repository
+        self._audit = audit_log_service
 
-    def create_holiday(self, payload: HolidayCreateRequest) -> Holiday:
-        """Create a holiday after validation."""
+    def create_holiday(
+        self,
+        payload: HolidayCreateRequest,
+        *,
+        actor_user_id: uuid.UUID | None = None,
+    ) -> Holiday:
+        """Create a holiday after validation (audited)."""
+        with audit_scope(
+            self._audit,
+            user_id=actor_user_id,
+            action=f"Created holiday {payload.holiday_name}",
+            action_type="Create",
+        ) as audit:
+            return self._create_holiday(payload, audit.stage)
+
+    def _create_holiday(self, payload: HolidayCreateRequest, stage: StageFn) -> Holiday:
         try:
             start = parse_iso_date(payload.start_date)
             end = parse_iso_date(payload.end_date)
@@ -46,6 +69,7 @@ class HolidayService:
             end_date=end,
             is_active=True,
         )
+        stage()
         return self._holidays.create(holiday)
 
     def get_holiday(self, holiday_id: uuid.UUID) -> Holiday:
@@ -68,13 +92,35 @@ class HolidayService:
             limit=pagination.limit,
         )
 
-    def update_holiday(self, holiday_id: uuid.UUID, payload: HolidayUpdateRequest) -> Holiday:
-        """Update holiday fields after validation."""
+    def update_holiday(
+        self,
+        holiday_id: uuid.UUID,
+        payload: HolidayUpdateRequest,
+        *,
+        actor_user_id: uuid.UUID | None = None,
+    ) -> Holiday:
+        """Update holiday fields after validation (audited)."""
+        with audit_scope(
+            self._audit,
+            user_id=actor_user_id,
+            action=f"Updated holiday {payload.holiday_name or holiday_id}",
+            action_type="Update",
+        ) as audit:
+            return self._update_holiday(holiday_id, payload, audit.stage)
+
+    def _update_holiday(
+        self,
+        holiday_id: uuid.UUID,
+        payload: HolidayUpdateRequest,
+        stage: StageFn,
+    ) -> Holiday:
         holiday = self._holidays.get_by_id(holiday_id)
         if holiday is None:
             raise NotFoundError("Holiday not found.", code="HOLIDAY_NOT_FOUND")
 
-        new_name = payload.holiday_name if payload.holiday_name is not None else holiday.holiday_name
+        new_name = (
+            payload.holiday_name if payload.holiday_name is not None else holiday.holiday_name
+        )
         new_start = holiday.start_date
         new_end = holiday.end_date
 
@@ -117,4 +163,5 @@ class HolidayService:
         holiday.holiday_name = new_name
         holiday.start_date = new_start
         holiday.end_date = new_end
+        stage(f"Updated holiday {new_name}")
         return self._holidays.save(holiday)
